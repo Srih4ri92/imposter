@@ -2,6 +2,8 @@
 
 A local **pass-and-play** social deduction party game for a group sharing **one device** (phone, tablet, or laptop). Ships with **three playable game modes**, each presented on a Mode Selection screen **with its own description and "How to Play" rules guide**.
 
+> **Implementation Status (updated):** Phases 1–6 are **implemented and building cleanly** (`npm run validate`, `npm run typecheck` (`tsc --noEmit`), and `npm run build` including PWA service-worker/manifest generation all pass). Phase 7 automated test expansion is **in progress** (Vitest + Testing Library setup and initial unit tests are in place; full reducer/store/RTL suites and README remain). Sections below describe both the original design and the **as-built behavior**; where implementation details differ from the initial sketch, the **As-Built** notes and [§15 Implementation Status & As-Built Changelog](#15-implementation-status--as-built-changelog) are authoritative.
+
 ---
 
 ## Table of Contents
@@ -19,6 +21,7 @@ A local **pass-and-play** social deduction party game for a group sharing **one 
 12. [Testing & Acceptance Criteria](#12-testing--acceptance-criteria)
 13. [Post-MVP Roadmap](#13-post-mvp-roadmap)
 14. [Default Settings Reference](#14-default-settings-reference)
+15. [Implementation Status & As-Built Changelog](#15-implementation-status--as-built-changelog)
 
 ---
 
@@ -28,12 +31,14 @@ A local **pass-and-play** social deduction party game for a group sharing **one 
 |---|---|
 | **Game Modes** | All 3 modes, playable, each shown **along with a description**:<br>1. **Secret Word Imposter** (classic)<br>2. **Undercover** (similar-word variant)<br>3. **Space Sabotage** (Among Us-style, adapted to turn-based pass-and-play) |
 | **Platform & Multiplayer** | **Local Pass & Play** — one shared device in the same room; 100% offline-capable after first load |
-| **Tech Stack** | **React + TypeScript + Node** — Vite + React + TypeScript + Tailwind CSS frontend; Node.js for build/validation tooling and a lightweight production static server (structured so Socket.io online rooms can be added later without rewriting game logic) |
+| **Tech Stack** | **React 18.3 + TypeScript 5.7 + Node** — Vite 6 + React 18.3 + TypeScript (strict) + Tailwind CSS v4 + Zustand v5 frontend; Node.js for pack/icon scripts and a zero-dependency production static server (`server/index.mjs`) (pure reducers keep game logic portable to a future Socket.io server without rewriting) |
 | **Storage** | **Browser Storage + PWA** — `localStorage` for settings, custom packs, roster, scores, and active-round autosave; installable Progressive Web App (offline service worker) |
 | **MVP Features** | Built-in + Custom Word Packs; Timer & Voting Flow; Multi-Round Scoring; Multiple Imposters & Hints |
 | **Visual Style** | **Playful Party Neon** — bold neon accents on dark surfaces, rounded cards, confetti & role-reveal animations, big touch-friendly buttons, distinct accent color per mode |
 
 > **Naming note:** Use the original name **"Space Sabotage"** in the UI for the Among Us-style mode (with a tagline like *"The Imposter classic — tasks, sabotage & emergency meetings"*). This avoids trademark issues while making the inspiration clear in its description.
+
+> **Environment note (as-built):** Node **v22.24.0** is installed locally under `~/.local/node` with `node`, `npm`, and `npx` symlinked into `~/.local/bin` (added to `PATH` via `~/.zshrc`). Non-interactive shells should prefix commands with `export PATH="$HOME/.local/bin:$PATH"`. Navigation is **state-based inside `src/App.tsx`** (no `react-router-dom`, no URL routes during private phases).
 
 ---
 
@@ -46,9 +51,11 @@ The home screen presents **3 large Mode Cards**. Each card contains:
 - Player count badge (e.g., `3–16 players`), round length estimate (`~5 min`), and difficulty/vibe tag (`Party Classic`, `Mind Games`, `Strategy`)
 - 2–3 sentence **description** (exact copy below)
 - Primary button: **Play**
-- Secondary button: **How to Play** (opens a rich modal with numbered rules, an example round, win conditions, scoring table, and "Don't show again" per-mode tip option)
+- Secondary button: **How to Play** (opens `RulesModal` with numbered rules, an example round (`exampleRound`), win conditions, scoring table (`scoringTable`), and tips — no "Don't show again" preference toggle in v1)
 
-A persistent top bar holds: **Word Packs**, **Scoreboard** (if a session is active), **Settings**, and **Resume Game** (if a round is in progress).
+**As-built Home & Header layout:**
+- **Home (`HomeView`):** Hero header with offline badges → **Resume Game / Round Results Ready** card when a saved session exists (buttons: **Resume Game** / **View Results**, **Scoreboard** when `completedRounds > 0`, and **Discard** guarded by `window.confirm`) → 3 `ModeCard`s in a responsive 1/3-column grid → bottom action buttons **Word Packs**, **Settings**, **Rules & Scoring**. On reload the app always lands on Home with this neutral resume card (never directly on a revealed role).
+- **In-game sticky header (`App.tsx`):** Mode icon + name (tap to return to Home; session autosaves) on the left; **Rules** (opens `RulesModal`), **Scores** (opens `ScoreboardPanel` modal when `completedRounds > 0`, with **End Session & Show Podium** and **End & Discard Session** actions), and a **Home** icon button on the right.
 
 ---
 
@@ -62,20 +69,24 @@ A persistent top bar holds: **Word Packs**, **Scoreboard** (if a session is acti
   > Everyone gets the same secret word — except the Imposter(s). Take turns giving a one-word clue, spot who's faking it, and vote them out. If the Imposter survives the vote, they can steal the win by guessing the secret word!
 
 **Full Rules ("How to Play" Modal)**
-1. **Setup:** Add 3–16 players, choose 1–3 Imposters, pick word packs, and optionally enable an Imposter Hint.
-2. **Secret Reveal:** Pass the device around. Each player holds the button to privately reveal either the **Secret Word** or **"You are the IMPOSTER"**.
-3. **Clue Round:** Players take turns in a fixed order giving **one clue word** about the secret word (no rhyming with the word, no saying the word itself). The app highlights whose turn it is and shows the clue order.
-4. **Discussion:** Start the discussion timer. Debate whose clue sounded suspicious.
-5. **Vote:** Vote to eliminate a suspect (Secret Ballot pass-and-play or group Show of Hands).
-   - **Imposter caught:** The Imposter gets **one final guess** at the secret word. Guess right → Imposter steals the win! Guess wrong → **Civilians win!**
-   - **Civilian voted out:** Reveal (optional toggle, default ON in this mode) that they were innocent. Civilians get one more clue/discussion/vote round if multiple Imposters are still hidden; with 1 Imposter, voting out a civilian gives the Imposter **one final guess** or an immediate win (configurable: *"Final Guess Chance"* default ON; *"Win on Wrong Vote"* optional hardcore toggle).
-6. **Multiple Imposters:** If playing with 2–3 Imposters, civilians must catch **all** Imposters. Option *"Imposters know each other"* (default OFF for harder mode, ON for beginner-friendly).
-7. **Imposter Hints (optional):** Imposters can optionally see a subtle hint such as the **category name** (e.g., *"Category: Food"*) or a **related clue** so they can bluff more easily.
+1. **Setup:** Add 3–16 players, choose 1–3 Imposters (clamped by `getMaxImposters`), pick word packs, and optionally enable an Imposter Hint.
+2. **Secret Reveal:** Pass the device around. Each player holds the button to privately reveal either the **Secret Word** (plus hint, depending on `hintLevel`) or **"You are the IMPOSTER"** (plus fellow imposters' names when `impostersKnowEachOther` is ON).
+3. **Clue Round:** Players take turns in a fixed order giving **one clue word** about the secret word (no rhyming with the word, no saying the word itself). The app highlights whose turn it is (`TurnOrderTracker`) and rotates the starting speaker each clue round.
+4. **Discussion:** Start the discussion timer (`discussionSeconds` default **90s**, Setup presets 45/60/90/120s). Debate whose clue sounded suspicious. (Per-player clue soft timer is **not implemented** in v1.)
+5. **Vote:** Vote to eliminate a suspect (**Secret Ballot** pass-and-play default, or **Open Vote**; switchable in Setup and during discussion).
+   - **All Imposters caught (`impCount === 0`):** The last caught Imposter gets **one final guess** at the secret word (`finalGuesserId` = last caught imposter). Correct → Imposters win (`final-guess-correct`); wrong/no guess → **Civilians win** (`imposter-caught`).
+   - **Parity (`impCount >= civCount` while `impCount > 0`):** Imposters immediately win (`imposters-majority` — *"Imposters outnumber the remaining civilians!"*), checked before wrong-vote/final-guess handling on `CONTINUE_AFTER_ELIMINATION`.
+   - **Civilian voted out with 1 Imposter still alive and not at parity:** `wrongVoteRule` applies — `'final-guess'` (default, *Final Guess Chance*) gives the hidden Imposter a blind final guess (`goToFinalGuess(state, null)` → `finalGuesserId = null` so identity is never revealed on screen); `'imposter-wins'` (*Win on Wrong Vote*) immediately ends the game for the Imposters (`wrong-vote-imposter-wins`).
+   - **Civilian voted out with 2–3 Imposters still hidden and not at parity:** Proceeds to the next clue round with surviving players and rotated order (`startNextClueRound`).
+   - **Skip / No Elimination (`vote-result` resolution is `skip` or `none`):** `RESOLVE_VOTE_RESULT` skips elimination entirely and goes straight to `startNextClueRound` (`clues` phase, rotated order, `currentSpeakerIndex: 0`) — no `elimination-reveal` screen. On `'revote'`, `RESOLVE_VOTE_RESULT` calls `startVotingRound(state, true, res.candidateIds)` (back to `'voting'` with `isRevote: true` and `revoteCandidateIds` set). Only `res.type === 'eliminate'` transitions to `'elimination-reveal'`.
+   - **`confirmEjects`** (default **ON** in Secret Word, Setup label *"Reveal role when voted out"*) controls two UI behaviors in `SecretWordPlayView`: (a) whether `elimination-reveal` announces *"They WERE the Imposter! 🎉"* / *"They were a CIVILIAN 😱"* or instead says *"Their role stays secret."*, and (b) whether `FinalGuessPanel` receives `guesserName` (player's name when ON, `null` — generic unnamed guessing prompt — when OFF). Internally `finalGuesserId` is still recorded on state for scoring in both cases.
+6. **Multiple Imposters:** If playing with 2–3 Imposters, civilians must catch **all** Imposters (subject to parity and wrong-vote rules above). Option *"Imposters know each other"* (`impostersKnowEachOther`, default **OFF**) shows partner names on reveal.
+7. **Imposter Hints (`hintLevel`):** `'none'`, `'category'` (default — category/pack hint), or `'category-first-letter'` (category + first letter of the secret word). Related-hint-word strings per word were **not** added (nice-to-have deferred).
 
-**Scoring (defaults, configurable)**
-- Civilians win: **+2 pts** to every civilian; **+1 bonus pt** to each player who voted for an Imposter (in Secret Ballot mode).
-- Imposters survive vote: **+3 pts** per Imposter.
-- Imposter steals win via correct final guess: **+4 pts** to that Imposter (replaces survival points).
+**Scoring (as implemented in `src/engine/scoring.ts`)**
+- Civilians win: **+2 pts** to **every civilian** (including previously eliminated civilians); **+1 bonus pt** to each civilian whose ID appears in `lastVotes` voting for an Imposter on the decisive ballot (currently applied from `lastVotes` regardless of Secret vs Open voting mode).
+- Imposters win (parity, wrong-vote rule, or survived vote): **+3 pts** per Imposter.
+- Correct final guess (`reasonCode === 'final-guess-correct'` **and** `finalGuesserId` is non-null): **+4 pts** to `finalGuesserId` and **+3 pts** to any other Imposters. *(As-built edge case: when `finalGuesserId` is `null` on a hidden-identity wrong-vote guess, a correct guess awards +3 to each Imposter rather than the +4 guesser bonus.)*
 
 ---
 
@@ -89,18 +100,18 @@ A persistent top bar holds: **Word Packs**, **Scoreboard** (if a session is acti
   > Civilians all get Word A (like *Coffee*), while the Undercover gets a sneaky look-alike word (like *Tea*). Describe your word without saying it, read the room, and vote to eliminate players one by one. If the Undercover survives, they can still guess your word to steal the game!
 
 **Full Rules ("How to Play" Modal)**
-1. **Setup:** 4–16 players, 1–2 Undercover agents, choose word-pair packs (or let all packs be used). Each pair has a closely related **Civilian Word** and **Undercover Word** (e.g., *Pizza / Burger*, *Beach / Pool*, *Dog / Wolf*).
-2. **Secret Reveal:** Pass the device; each player privately sees **their word only** (never labeled "civilian" or "undercover" — players must deduce which word they hold! This is the authentic Undercover twist).
-3. **Describe:** In turn order, each living player gives a short spoken description (1 sentence, cannot say the word or a direct translation). The app tracks whose turn it is and whose turn comes next.
-4. **Vote & Eliminate:** Vote to eliminate one player. Eliminated player's word is revealed on a dramatic card (*"Eliminated: Maya — word was 'Tea'"*).
-5. **Undercover's Last Chance (configurable, default ON):** When the Undercover is eliminated, they get **one guess at the Civilian Word**. Correct → Undercover steals the win! Wrong → **Civilians win!**
-6. **Continue:** If no win condition is met, start a new description round with remaining players and a new starting player.
-7. **Imposter (Undercover) Win by Parity:** If Undercover(s) survive until only **2 players remain** (for 1 Undercover; configurable threshold) and are not eliminated, the Undercover wins by outlasting the group.
+1. **Setup:** 4–16 players, 1–2 Undercover agents (`getMaxImposters`: max 1 at 4 players, max 2 at ≥5 players). Pair selection combines active pair categories (`disabledPairCategories` toggles, including `'Custom'`) and a Setup **Difficulty filter** (`all` / `easy` / `medium` / `tricky`, default `all`; `filterPairs` falls back to the full active pool if a difficulty bucket is empty, while Setup's Start button is disabled/validated against the filtered eligible count). Each pair has a closely related **Civilian Word** and **Undercover Word**.
+2. **Secret Reveal:** Pass the device; each player privately sees **their `assignedWord` only** — never labeled "civilian" or "undercover" (`partnerIds` is set on state but never rendered on Undercover reveal).
+3. **Describe:** Phase `'describe'` in turn order, each living player gives a short spoken description (cannot say the word or a direct translation), then phase `'discussion'` with `TimerRing` (default **90s**). Turn order rotates each round via `describeRoundNumber`.
+4. **Vote & Eliminate:** Phases `'voting'` → `'vote-result'` → `'elimination-reveal'`. Eliminated player's **word only** is revealed (*"word was 'Tea'"*) — who held which word is not labeled as Civilian vs Undercover.
+5. **Undercover's Last Chance (`lastGuessEnabled`, default ON):** When an Undercover is eliminated (`ucCount === 0` after elimination) and `lastGuessEnabled` is ON, the game enters `'last-guess'` at `civilianWord` with `finalGuesserId` set to `lastEliminatedId`. Correct (`undercover-last-guess-correct`) → Undercover steals the win; wrong → **Civilians win** (`undercover-caught`). If `lastGuessEnabled` is OFF, Civilians win immediately (`undercover-caught`).
+6. **Continue:** If no win condition is met on `CONTINUE_AFTER_ELIMINATION`, a new `'describe'` round starts with remaining living players and rotated `turnOrder`.
+7. **Undercover Win by Parity (as implemented):** Parity triggers when **alive Undercovers ≥ alive Civilians (`ucCount >= civCount`)** (i.e., 1 Undercover needs ≤1 civilian alive = 2 players remaining; 2 Undercovers reach parity at ≤2 civilians alive = ≤4 players remaining). `UndercoverConfig` has **no separate numeric parity-threshold slider** in v1.
 
-**Scoring (defaults, configurable)**
-- Civilians win: **+2 pts** per surviving civilian (+**1 bonus pt** to those who voted for the Undercover in the decisive vote, Secret Ballot only).
-- Undercover wins by parity/survival: **+4 pts** per Undercover.
-- Undercover steals win via correct last guess: **+5 pts**.
+**Scoring (as implemented in `src/engine/scoring.ts`)**
+- Civilians win: **+2 pts** per **living** civilian (`p.role === 'civilian' && p.isAlive`; eliminated civilians get 0) + **1 bonus pt** if they voted for an Undercover in `lastVotes` (applied from `lastVotes` in both Secret and Open voting modes).
+- Undercover steals win via correct last guess (`reasonCode === 'undercover-last-guess-correct'` and `finalGuesserId` non-null): **+5 pts** to `finalGuesserId`, **+4 pts** to every other ID in `undercoverIds` (including previously eliminated partner UCs).
+- Undercover wins without a correct last guess (i.e., `undercover-parity`): for every ID in `undercoverIds`, **+4 pts** if that player `isAlive` or `reasonCode === 'undercover-parity'` (eliminated partner UCs also receive +4 on parity wins). Wrong last guess produces `outcome.winner === 'civilians'` (`undercover-caught`), so living civilians score +2 (+1 vote bonus) and Undercovers score 0.
 
 ---
 
@@ -115,30 +126,36 @@ Adapted specifically for **one shared device**: simultaneous map movement isn't 
 - **Short Description (on card):**
   > Inspired by Among Us, built for one shared screen. Crewmates secretly complete fun mini-game tasks on the device to fill the Task Bar, while Imposters fake tasks, sabotage the ship, and secretly eliminate Crewmates. Discuss, vote, and eject the Imposters before it's too late!
 
-**Full Rules ("How to Play" Modal)**
-1. **Setup & Roles:** Add 4–12 players (recommended 5+). Choose 1–2 Imposters. Roles are **Crewmate** or **Imposter** (everyone sees their role during private reveal, plus their personal task list).
-2. **Private Action Phase (Pass & Play Loop):** Each living player takes a secret turn on the device:
-   - Neutral screen: *"Pass to [Player Name]"* → **Hold to enter your turn** (prevents peeking).
-   - **Crewmate's turn:** Complete **2 quick task mini-games** (10–20 seconds each — see mini-game list below) to add progress to the shared **Crew Task Bar**. They can also spend their turn **fixing an active Sabotage Crisis** if one is active.
-   - **Imposter's turn:** Choose ONE secret action:
-     - **Fake Task:** Play a task mini-game (identical look/feel, gives no Crew progress — useful if someone watches you, or just for cover).
-     - **Eliminate:** Secretly eliminate **1 chosen Crewmate** (limited to **1 elimination per Action Phase across all Imposters** for balance, plus a 1-round cooldown after a kill if configured).
-     - **Sabotage:** Trigger a ship crisis instead of killing:
-       - *Reactor Meltdown:* A 60-second countdown starts; if Crewmates don't spend turns fixing it in the next Action Phase, Imposters win.
-       - *Lights Out:* Next voting round hides vote tallies until results, or discussion timer is halved.
-       - *Comms Scramble:* Crew Task Bar progress is hidden during the next round.
-   - Turn ends on a neutral *"All clear! Pass the device to the next player"* screen.
-3. **Report / Emergency Meeting:** Once all living players have taken their turn (or a player chooses *"Call Emergency Meeting"* — once per player per game), the game checks for eliminations:
-   - If any players were eliminated this phase → **"Body Reported!"** screen listing who was eliminated (they become **Ghosts**: can still watch and talk, cannot vote or take turns).
-   - If nobody was eliminated → *"No bodies found. Emergency Discussion!"*
-4. **Discussion:** Timed debate (default 90 seconds, adjustable +30s button).
+**Full Rules ("How to Play" Modal)** *(reflects as-built `src/engine/sabotage/reducer.ts` + `SabotagePlayView.tsx`)*
+1. **Setup & Roles:** Add 4–12 players. Choose 1–2 Imposters (`getMaxImposters`: max 1 below 7 players, max 2 at ≥7 players). Roles are **Crewmate** or **Imposter** (everyone sees their role during private reveal; Imposters see fellow imposters' names when `impostersKnowEachOther` is ON, default ON). `tasksPerTurn` is configurable 1–3 (default **2**); `totalTaskGoal = startingCrewCount × tasksPerTurn × 3` (e.g., 4 crew × 2 × 3 = **24 units**).
+2. **Private Action Phase (Pass & Play Loop):** `actionQueue` is built from living players (`buildTurnOrder(state.players, 0)` — ghosts never enter). Each living player takes a turn through `'action-shield'` → `'action-turn'`:
+   - Neutral shield screen: *"Pass to [Player Name]"* → **Hold to enter turn** (`HoldButton` 500ms) protected by `usePrivacyGuard` (auto relocks on app switch / window blur).
+   - **Crewmate's turn (`CHOOSE_TASKS`, `FIX_SABOTAGE`, `CALL_EMERGENCY_MEETING`):**
+     - **Do Tasks:** Plays `tasksPerTurn` mini-games (`'minigame'` phase). Each real task completion (`TASK_COMPLETED`) adds **1 unit** to `taskProgressUnits` (capped at `totalTaskGoal`) and increments `player.tasksCompleted`. Turn ends after `tasksPerTurn` tasks. If `taskProgressUnits >= totalTaskGoal` → immediate **Crewmates win** (`task-bar-complete`).
+     - **Fix Sabotage (`FIX_SABOTAGE`):** Available when `activeSabotage !== null`. Clears the crisis immediately (`activeSabotage: null`) and **consumes the crewmate's entire turn** (`endActorTurn`).
+     - **Call Emergency Meeting (`CALL_EMERGENCY_MEETING`):** Living **Crewmates only**, once per player per game (`emergencyUsed`). Ends action turns immediately and goes to `'report'`.
+   - **Imposter's turn (`CHOOSE_FAKE_TASK`, `ELIMINATE_TARGET`, `TRIGGER_SABOTAGE`):**
+     - **Fake Task:** Plays mini-games (`isFakeTask: true`), gives **0** crew units, consumes the turn normally.
+     - **Eliminate (`ELIMINATE_TARGET`):** Secretly eliminates **1 living non-imposter player** (`role === 'imposter'` targets — including fellow imposters and self — are **always blocked**, independent of `impostersKnowEachOther`). Limited by shared `killUsedThisPhase` (**max 1 kill per Action Phase across all imposters**) and `killCooldownPhases` (default **0** = no extra cooldown between phases; enforced via `roundNumber - lastKillRound > killCooldownPhases`). Parity is checked immediately after a kill.
+     - **Sabotage (`TRIGGER_SABOTAGE`):** Blocked while `activeSabotage !== null` and during `sabotageCooldownPhases` (**default 1** phase between sabotages, tracked by `lastSabotageRound`). Ends the imposter's turn. Three crisis types (`SabotageCrisis = { type, endsAt? }` — single active crisis, no multi-fix counter):
+       - *Reactor Meltdown (`reactor`):* Sets `endsAt = nowMs + reactorSeconds * 1000` (default **60s**). Checked by `CHECK_TIMERS { nowMs }` in **every phase except `reveal` and `round-over`** (`SabotagePlayView` runs a timer interval dispatching `CHECK_TIMERS`). It **keeps ticking through report, discussion, voting, Skip votes, and other players' turns**, and is **not** cleared by voting. Only a crewmate spending a turn on `FIX_SABOTAGE` stops it. Reaching zero → **Imposters win** (`reactor-meltdown`).
+       - *Lights Out (`lights-out`):* Halves the discussion timer for that meeting; wears off after vote resolution (`RESOLVE_VOTE_RESULT`).
+       - *Comms Scramble (`comms-scramble`):* Hides/scrambles Crew Task Bar progress (`TaskBar` scrambled display); wears off after vote resolution (`RESOLVE_VOTE_RESULT`).
+   - Turn ends via `endActorTurn` on a neutral pass screen before the next player's `'action-shield'`. `END_TURN_EARLY` is also supported by the reducer.
+3. **Report (`report`):** After all living players finish their turns (or a crewmate calls an emergency meeting), shows **"Body Reported!"** (players with `!isAlive && eliminatedRound === round.roundNumber` listed as eliminated this phase — Ghosts can watch/talk but never vote or act) or *No bodies found*. `START_DISCUSSION` → `'discussion'`.
+4. **Discussion (`discussion`):** Timed debate (`discussionSeconds` default **120s**, halved while Lights Out is active; `+30s`, Pause, Reset via `TimerRing`). `START_VOTING` → `'voting'`.
 5. **Voting & Ejection:**
-   - Vote in Secret Ballot or open group vote. **Skip Vote** is always an option.
-   - **Vote rule (configurable):** Default is **Plurality** (highest vote count wins, Skip competes as an option; ties trigger a 1-time revote then No Elimination). Optional **Strict Majority** rule (must beat 50% of living players, otherwise No Ejection).
-   - **Confirm Ejects toggle** (default OFF for suspense, ON available): if ON, app reveals *"X was an Imposter"* or *"X was not an Imposter"*; if OFF, just says *"X was ejected."*
-6. **Win Conditions (checked after every action, ejection, and timer):**
-   - **Crewmates win** if all Imposters are ejected OR the **Crew Task Bar reaches 100%** (reactor crises resolved and no active win override).
-   - **Imposters win** if Imposters **equal or outnumber** living Crewmates (**parity**) OR an unfixable **Reactor Meltdown** countdown hits zero.
+   - Secret Ballot or Open Vote (`votingMode` switchable in-game via `setVotingMode`); **Skip Vote** competes as target `'skip'`. Living players only vote (`votingVoterIds` excludes ghosts). Self-vote disallowed.
+   - **Vote rule:** `voteRule: 'plurality'` (default) or `'majority'` (strict `> votingVoterIds.length / 2`); `tieRule: 'revote'` (default — 1 revote among tied players, Skip still votable, then No Elimination) or `'none'`.
+   - Phases: `'voting'` → `'vote-result'` (`VoteResultPanel` tally bars) → `RESOLVE_VOTE_RESULT` → revote / next action phase (skip/none) / `'eject-result'` → `CONTINUE_AFTER_EJECTION` → win check or `startNewActionPhase` (increments `roundNumber`, resets `killUsedThisPhase`).
+   - **Confirm Ejects toggle** (`confirmEjects`, default **OFF** in Space Sabotage): when ON, `eject-result` reveals whether the ejected player was an Imposter; when OFF, only says they were ejected.
+6. **Win Conditions (as implemented):**
+   - **Crewmates win** when all Imposters are ejected (`all-imposters-ejected`, checked on `CONTINUE_AFTER_EJECTION`) OR **Crew Task Bar reaches 100%** (`task-bar-complete`, checked immediately on `TASK_COMPLETED` — instant clutch win even if a Reactor is currently ticking).
+   - **Imposters win** when living Imposters **equal or outnumber** living Crewmates (`imposter-parity`, checked immediately after a kill in `ELIMINATE_TARGET` and on `CONTINUE_AFTER_EJECTION`) OR **Reactor Meltdown hits zero** (`reactor-meltdown`, via `CHECK_TIMERS`).
+
+**Scoring (as implemented in `computeSabotageScores`)**
+- Crewmates win: **+2 pts** to **every Crewmate** (`role === 'crewmate'`, **including eliminated Ghosts**), **+1 bonus pt** if that player's personal `tasksCompleted >= 2` (so +3 for crew who completed ≥2 real tasks themselves; imposters and their fake tasks give 0).
+- Imposters win: **+3 pts** to every ID in `imposterIds` (all originally assigned Imposters, even if previously ejected), **+1 bonus pt** if the final task ratio `taskProgressUnits / totalTaskGoal < 0.5` (so **+4** when Crew tasks stayed under 50%).
 
 **5 Offline Task Mini-Games (Crew & Fake Tasks share these)**
 Each is touch-friendly, 10–25 seconds long, and awards task progress on completion:
@@ -151,7 +168,7 @@ Each is touch-friendly, 10–25 seconds long, and awards task progress on comple
 | **Quick Sort** | Tap numbers or shapes in ascending order (1 → 8) before a soft bonus timer runs out (no elimination on fail, just retry) | ~12s |
 | **Symbol Match** | Find and tap all matching symbols on a 4×4 grid that match a target symbol | ~12s |
 
-> Mini-games can never soft-lock a player: a **"Skip Mini-Game (Half Credit)"** fallback or auto-complete after 45s prevents younger/casual players from getting stuck, and nobody else can see their screen without holding their own private reveal if they step away.
+> **Anti-stuck safety (as-built):** `MiniGameHost` runs a **45-second auto-complete timer** (`setTimeout(..., 45_000)`) that calls the normal `onComplete` callback (full completion for that mini-game — there is **no separate "Half Credit" penalty button** in the UI), so nobody can get stuck. Game selection in `MiniGameHost` is deterministic per task (`(taskNumber - 1 + actorName.length) % GAMES.length`), so re-renders never swap the active mini-game. `END_TURN_EARLY` also exists in the reducer.
 
 **Scoring (defaults, configurable)**
 - Crewmates win: **+2 pts** to every Crewmate (including Ghosts); **+1 bonus pt** to Crewmates who personally completed **2+ tasks**.
@@ -162,91 +179,113 @@ Each is touch-friendly, 10–25 seconds long, and awards task progress on comple
 ## 3. Core MVP Features
 
 ### 3.1 Built-in + Custom Word Packs
-- **Built-in Word Packs (Secret Word):** At least **8 categories × 60 words = 480+ words** (see §9). Organized with category name, icon, accent color, and tags (`family-friendly`, `party`, `kids`, `18+` optional filter default OFF).
-- **Built-in Word Pairs (Undercover):** At least **200 curated pairs** tagged by category and similarity difficulty (`Easy`, `Medium`, `Tricky`).
-- **Custom Pack Manager:**
-  - Create, rename, edit, and delete custom word packs (add words one-by-one or bulk-paste comma/newline separated).
-  - Create custom **Undercover pairs** (`Civilian Word` + `Undercover Word` + optional category).
-  - Toggle which built-in and custom packs are **active** per game.
-  - Prevent empty active pool (disable "Start" if selected packs have fewer than 1 unused word / pair, with helpful message).
-  - **Import / Export JSON** for custom packs (shareable file/text between friends; schema-validated on import with clear error messages).
-  - Persist in `localStorage` under a versioned key (`imposter.customPacks.v1`) with safe JSON parse fallbacks.
-  - **No-repeat word tracking:** Track `usedWordIds` / `usedPairIds` within a session so multi-round games don't repeat words until the pool is exhausted (with a "Reset used words" button and automatic reshuffle notice).
+- **Built-in Word Packs (Secret Word):** **8 packs × 60 words = 480 unique words** (`food`, `places`, `movies`, `animals`, `objects`, `sports`, `music`, `professions` — see §9). Fields: `id`, `name`, `icon`, `accent`, `description`, `isCustom: false`, `words` (no `18+` tag filter in v1).
+- **Built-in Word Pairs (Undercover):** **252 curated pairs** (`undercover-pairs.json`) with `id`, `category`, `difficulty` (`easy` / `medium` / `tricky`), `civilianWord`, `undercoverWord`.
+- **Custom Pack Manager (`PacksManagerView` + `usePacksStore`):**
+  - **Word packs tab:** Toggle built-in packs (`disabledPackIds`, with All/None buttons); create, edit, and delete custom packs in a modal (`addCustomPack`, `updateCustomPack`, `deleteCustomPack`). Words can be pasted newline-, comma-, or semicolon-separated; `sanitizeWords` trims, collapses internal whitespace, and dedupes case/accent-insensitively via `normalizeWord`, and rejects packs with <1 valid word or empty names. Custom packs also have a toggle row to enable/disable them.
+  - **Undercover pairs tab:** Toggle pair categories (`disabledPairCategories`, All/None buttons). Add custom pairs with `civilianWord`, `undercoverWord`, and `difficulty` (`easy`/`medium`/`tricky`) — custom pair `category` is fixed to `'Custom'` (no custom category text field). Rejects empty words, identical normalized words, and duplicate custom pairs; custom pairs can be deleted individually.
+  - **Pool validation:** SetupView disables/blocks Start with a clear error when active word count is 0 (Secret Word) or active pairs matching the difficulty filter is 0 (Undercover), and `startSession` catches pool errors and returns `{ ok: false, error }`.
+  - **Import / Export JSON:**
+    - Export format: `{ "version": 1, "packs": [{ "name", "words" }], "pairs": [{ "civilianWord", "undercoverWord", "difficulty" }] }` (pretty-printed JSON). Import also accepts a bare array of packs.
+    - `importCustomData(jsonText)` validates **everything up front** (parse errors, array shape, string fields, non-empty sanitized words, distinct pair words) and applies atomically only if the whole payload is valid, returning `{ ok, error?, packsAdded, pairsAdded }`.
+    - UI provides **Export / Download JSON** (downloads `imposter-custom-packs.json` via Blob/anchor), **Preview Export JSON** (fills a readonly textarea), **Copy JSON** (`navigator.clipboard` when available), and a **paste-JSON textarea + Import button** with status/alert feedback. *(There is no `<input type="file">` picker — paste text or open the downloaded file's contents.)*
+  - **Persistence:** `usePacksStore` persists to **`imposter.packs.v1`** (Zustand `persist`, `version: 1`) storing `customPacks`, `customPairs`, `disabledPackIds`, `disabledPairCategories`.
+  - **No-repeat word tracking:** Tracked per session on `SessionData` as `usedWordKeys` (keys formatted `` `${packId}::${normalizeWord(word)}` `` via `wordKey`) and `usedPairIds`. `pickNextWord(packs, usedKeys, seed)` and `pickNextPair(pairs, usedPairIds, difficulty, seed)` pick only unused entries until the pool is exhausted, then automatically recycle and return `recycled: true` (starting a fresh session resets used lists; there is no separate "Reset used words" button in the Packs UI).
 
 ### 3.2 Timer & Voting Flow
 - **Configurable Timers:**
-  - Discussion timer (presets: 45s, 60s, 90s, 120s, Off; custom minutes/seconds).
-  - Per-player clue/description soft timer (optional toggle, default OFF so turns aren't rushed).
-  - Undercover per-round discussion timer.
-  - Space Sabotage discussion timer + Reactor countdown timer.
-- **Timer UX:**
-  - Circular neon progress ring + big numeric readout.
-  - Controls: **Start / Pause**, **+15s / +30s**, **Reset**, **Skip to Vote**.
-  - Audio ticks in final 10 seconds and a chime at zero (Web Audio API, respects Sound toggle).
-  - Haptic pulse on mobile (`navigator.vibrate`) at time-up if supported.
-  - **Wall-clock based:** Timer computes remaining time from `endTimestamp - Date.now()` so background-tab throttling never drifts the countdown.
-- **Voting Modes (per game setting):**
-  1. **Secret Ballot (Pass & Play — default):** Device passes to each eligible voter: *"Pass to Alex"* → Alex privately picks a player (or **Skip**) → confirmation tap → neutral pass screen for next voter. Votes hidden until final tally reveal with an animated bar chart.
-  2. **Open Vote (Show of Hands):** Game master taps each player's vote count (+/- steppers) or taps voter names one by one for a chosen nominee. Faster for large groups.
-- **Vote Resolution:**
-  - Vote tally table (in Secret Ballot, toggle *"Show who voted for whom"* default OFF so voting stays semi-anonymous).
-  - Tie handling (configurable): **Revote among tied players** (default, max 1 revote then *No Elimination*) or **No Elimination on Tie**.
-  - Skip-vote handling: Skip must beat or tie highest player vote depending on mode rule (default: *Strict Majority of living players* OR *Plurality with Skip competing* — setting in Mode Setup, default: *Plurality, ties go to No Elimination* for party flow; clearly explained in UI).
-- **Imposter Final Guess Flow:**
-  - Dramatic screen with text input (autocapitalization off, autocomplete off).
-  - **Fuzzy match helper:** Normalize case, accents, punctuation, and singular/plural basics; exact normalized match auto-awards win; close match (Levenshtein distance ≤ 1 or small edit ratio for short words) prompts game master confirmation: *"Secret word is 'Pizza'. Imposter guessed 'Piza'. Count it?"* — avoids punishing innocent typos.
+  - Discussion timer presets in `SetupView`: **45s, 60s, 90s, 120s** (defaults: Secret Word 90s, Undercover 90s, Space Sabotage 120s). *(An "Off" preset is not exposed in Setup — `discussionSeconds === 0` falls back to 90 on Start — and custom minute/second inputs are not in the UI; per-round duration is stored on the mode's `config.discussionSeconds`.)*
+  - Per-player clue/description soft timer: **not implemented** in v1.
+  - Space Sabotage discussion timer (halved during Lights Out) + Reactor Meltdown wall-clock countdown (`reactorSeconds` default 60, `CHECK_TIMERS` win check).
+- **Timer UX (`useWallClockTimer` + `TimerRing` + `DiscussionPanel`):**
+  - SVG circular progress ring + `M:SS` numeric readout (`formatTimer`) and status (`Running` / `Paused` / `Time up!`).
+  - Controls in `TimerRing`: **Start / Pause / Restart**, **+30s** (`addSeconds(30)` — there is no separate +15s button), **Reset**. `DiscussionPanel` adds **Start Voting** (`onStartVoting`) and a voting-mode toggle. Space Sabotage lights-out adjusts the timer duration via props.
+  - Audio ticks in final 10 seconds (`playSound('tick')`) and time-up sound (`playSound('timeup')`) via Web Audio API (`src/utils/sound.ts`, respects Sound toggle).
+  - Haptic pulse on time-up (`navigator.vibrate([120, 60, 120])` via `vibrate` in `src/utils/haptics.ts`, respects Haptics toggle).
+  - **Wall-clock based:** `endAtRef = Date.now() + remainingMs` with `setInterval` (default 200ms) computing `Math.max(0, endAtRef - Date.now())`, so background-tab throttling never drifts remaining time; `remainingMsRef` preserves partial seconds on pause.
+- **Voting Modes (`VotingMode = 'secret' | 'open'`):**
+  1. **Secret Ballot (Pass & Play — default, `'secret'`):** `BallotScreen` shows a neutral pass card per voter in `votingVoterIds` order; voter privately picks a living non-self target (or **Skip**) and confirms via `HoldButton` (`holdMs = 400`); dispatches `CAST_VOTE` (`applyCastVote` in `src/engine/ballot.ts`) and advances `currentVoterIndex`. Prior votes are never shown to subsequent voters. Final tally appears only after the last vote moves phase to `'vote-result'`.
+  2. **Open Vote (Show of Hands — `'open'`):** `BallotScreen` collects each voter's choice and submits all remaining votes together via `SUBMIT_VOTES` (`applySubmitVotes`), which requires exactly one valid vote per remaining voter (no missing, duplicate, self, or non-candidate votes). Faster for large groups.
+  - Voting mode can be switched both in Setup and **during discussion** (`DiscussionPanel` `onChangeVotingMode` → `useSessionStore.setVotingMode`). The UI switch is only mounted inside `DiscussionPanel` (`discussion` phase); the store method itself guards only against `phase === 'round-over'` and patches `config.votingMode` for any mode.
+- **Vote Resolution (`src/engine/voting.ts` + `src/engine/ballot.ts`):**
+  - `Vote = { voterId: string; targetId: string }` (exported from `voting.ts`; `'skip'` is a target string). `tallyVotes(votes)` returns `{ [targetId]: count }` and `VoteResultPanel` renders horizontal bars + winner/skip/revote/none headline. (No per-voter "who voted for whom" list is shown — only aggregate counts.)
+  - `resolveVote(votes, eligibleVoterIds, { rule, tieRule, isRevote })` → `VoteResolution`: `{ type: 'eliminate', targetId } | { type: 'skip' } | { type: 'revote', candidateIds } | { type: 'none', reason }`.
+  - Rules: `'plurality'` (unique highest count wins, `'skip'` competes as a candidate) or `'majority'` (strict `> eligibleVoterIds.length / 2`, otherwise `{ type: 'none', reason: 'no-majority' }`).
+  - Tie handling (`tieRule`): `'revote'` (default in `SetupView` and `DEFAULT_*_CONFIG`) triggers **one** revote restricted to tied players (`candidateIds` excludes `'skip'`, though Skip is still votable on revote via `isTargetAllowed`). If the revote ties, or `tieRule === 'none'`, result is `{ type: 'none', reason: 'tie' }`. Empty votes resolve to `{ type: 'none', reason: 'no-majority' }`.
+- **Imposter / Undercover Final Guess Flow (`FinalGuessPanel` + `wordMatch.ts`):**
+  - Private entry shield (`HoldButton` — labeled with the guesser's name when `guesserName` is known, or generic *"Guessing player: hold to enter"* when `finalGuesserId` is `null` so a hidden Imposter never has to identify themselves), then text input (`autoComplete="off"`, `autoCorrect="off"`) and submit button (`data-testid="submit-final-guess"`).
+  - **Fuzzy match helper (`evaluateGuess(guess, target)` in `src/engine/wordMatch.ts`):** `normalizeWord` strips accents (`NFD` + combining-mark strip), lowercases, and normalizes runs of non-alphanumeric characters to single spaces. Returns `'exact'` (normalized equal), `'wrong'` (empty guess or distance above threshold), or `'close'` when either it's a plural-only mismatch (`s` / `es` suffix added or removed) OR Levenshtein distance is `≤ 1` (target normalized length `≤ 8`) or `≤ 2` (target length `> 8`). `'exact'` submits `isCorrect: true` directly; `'close'` shows a game-master confirmation prompt revealing the real secret word beside the guess with buttons calling `onSubmit(guess, true)` (count it) or `onSubmit(guess, false)` (don't count it), plus a back/cancel option. `onSubmit` dispatches **`SUBMIT_FINAL_GUESS { guess, isCorrect? }`** in Secret Word and **`SUBMIT_LAST_GUESS { guess, isCorrect? }`** in Undercover (if `isCorrect` is omitted, both reducers fall back to `match === 'exact'`).
 
 ### 3.3 Multi-Round Scoring
-- **Session Roster:** Add/remove/rename players and assign each a unique neon avatar emoji/color. Roster persists across rounds and browser refreshes.
-- **Starting Player Rotation:** Automatically rotate first clue-giver / first describer each round; optionally randomize.
-- **Live Session Scoreboard:** Accessible anytime via top bar and always shown on Results screens; shows total points, rounds played, and delta earned this round (+2, +3, etc.).
-- **Multi-Round Flow:** On Results screen:
-  - **Next Round (Same Players)** — immediately reshuffles roles & picks an unused word/pair, keeping scores.
-  - **End Session & Crown Winner** — Podium screen with top 3 confetti celebration, full leaderboard, total rounds played, and *"Play Again (Reset Scores)"* vs *"New Players"*.
-- **Game History Log (session-scoped):** Record each round's mode, secret word(s)/pair, imposters, winner, and points awarded so players can audit scoring.
+- **Session Roster:** `RosterPlayer { id, name, avatar, color }` — add/rename/remove players with emoji avatar picker and neon colors (`AVATAR_EMOJIS` 16 emojis, `AVATAR_COLORS` 8 hex colors in `src/engine/roster.ts`). Saved roster persists inside `useSessionStore` (`savedRoster`, default `['Alex', 'Sam', 'Maya', 'Leo']`) under `imposter.session.v1` (no separate `imposter.roster.v1` key). IDs are generated in `createRosterPlayer` (`p-${Date.now().toString(36)}-...`, and `uid()` in `src/utils/id.ts` — timestamp + random base36 suffix rather than `crypto.randomUUID()`).
+- **Starting Player Rotation:** `SessionData.startingCursor` starts at `0` and increments by `1` on every `nextRound` (`nextCursor = s.startingCursor + 1`), passed into `buildTurnOrder(players, cursor)` so the first speaker/describe order rotates deterministically across rounds. Clue/describe sub-rounds within a single game also advance cursor via `clueRoundNumber` / `describeRoundNumber`. (No randomize-first-player toggle in Setup.)
+- **Live Session Scoreboard (`ScoreboardPanel` + `ResultsView`):**
+  - Accessible via the in-game header **Scores** modal (shown when `completedRounds > 0`) and always shown on `ResultsView`; displays total points, `completedRounds` ("N rounds done"), and `lastRoundPoints` deltas (when `round.phase === 'round-over'`). Note `ScoreboardPanel` itself shows totals/deltas/round count while the **round history log renders on `ResultsView`**.
+  - **Idempotent scoring:** `applyRoundAction` in `useSessionStore` computes `computeRoundScores(nextRound)` once when `nextRound.phase === 'round-over'` and `roundId` is not yet in `session.scoredRoundIds`, adding to `scores`, setting `lastRoundPoints`, incrementing `completedRounds`, appending to `history`, and recording `roundId` in `scoredRoundIds`. Extra dispatches or re-renders at `round-over` never double-count points.
+- **Multi-Round Flow (`ResultsView` + `PodiumView`):**
+  - **Next Round** (`nextRound(packs, pairs, rosterOverride?, seed?)`): requires `round.phase === 'round-over'`, reshuffles roles, picks an unused word/pair, increments `roundNumber` (`completedRounds + 1`) and `startingCursor`, reuses the previous round's `config`, and preserves accumulated `scores` (new players start at 0). Resets `lastRoundPoints` to 0 for active roster.
+  - **Edit Players** (`ResultsView` modal with `PlayerRosterEditor`): allows adding/removing/renaming players **between rounds** and calls `nextRound` with `rosterOverride` (`Save & Start Next Round`). Players removed from `session.players` keep their historical `scores` entries and `history` items.
+  - **Final Podium** (`PodiumView`): 1st/2nd/3rd stepped podium cards (sorted by points desc, tie-broken by name `localeCompare`), `fireCelebration(reduceMotion)` confetti on mount, full standings list, **Play Again** button (`onRematch` → navigates to **Setup** for the same mode so starting creates a fresh session with reset scores) and **Back to Home** (`clearSession()` + Home). The in-game Scores modal also has **End Session & Show Podium** and **End & Discard Session** (`clearSession`).
+  - **Results → Home:** Clears the active session (`clearSession()` then Home) — returning Home mid-round from the header keeps the session saved for Resume.
+- **Game History Log (`SessionData.history`):** Array of `RoundHistoryItem { roundId, roundNumber (session round index), mode, summary, winnerLabel, pointsAwarded }` where `summary` includes the secret word(s) / task progress and imposter names (Secret Word, Space Sabotage) or civilian/undercover words (Undercover). Rendered on `ResultsView` and persisted in `localStorage`.
 
 ### 3.4 Multiple Imposters & Hints
-- **Imposter Count Selector:** 1–3 for Secret Word, 1–2 for Undercover and Space Sabotage (clamped dynamically to safe maximum based on player count, e.g., `maxImposters = max(1, floor((playerCount - 1) / 2))` for Secret Word and `min(2, floor(playerCount / 4) || 1)` style balance guardrails for 4–5 player games: at 4 players max 1 imposter by default with an override warning).
-- **Imposter Hints (Secret Word mode):**
-  - Options: **None** (hardest), **Category Name** (default: ON), **Category + First Letter** (easier), or **Related Hint Word** (optional curated hint string per word — nice-to-have, implement Category / First Letter first).
-- **Know Fellow Imposters toggle:**
-  - Secret Word (2–3 imposters): toggle to show *"Your fellow imposters: Sam, Priya"* on the imposter reveal card.
-  - Space Sabotage (2 imposters): toggle (default ON in that mode) to show partner imposter's name to imposters so private turns don't accidentally eliminate teammates (UI also **blocks targeting fellow imposters** in Eliminate picker when *Know Fellow Imposters* is ON, or blocks targeting imposters altogether to avoid self-sabotage accidents).
+- **Imposter Count Selector:** Stepper in `SetupView` dynamically bounded by `getMaxImposters(mode, playerCount)` and clamped by `clampImposterCount` (also enforced in each mode's `create*Round`):
+  - **Secret Word:** `max(1, min(3, floor((playerCount - 1) / 2)))` → 3–4 players: max 1; 5–6 players: max 2; 7–8 players: max 3 (capped at 3 for larger groups).
+  - **Undercover:** `playerCount >= 5 ? 2 : 1` (4 players → max 1; 5–16 → max 2).
+  - **Space Sabotage:** `playerCount >= 7 ? 2 : 1` (4–6 players → max 1; 7–12 → max 2 — note: this is a hard cap at 2 in the UI for Space Sabotage, not an override warning).
+- **Imposter Hints (Secret Word `hintLevel`):** `'none'`, `'category'` (default), `'category-first-letter'`. Related Hint Word strings were deferred.
+- **Know Fellow Imposters toggle (`impostersKnowEachOther`):**
+  - Secret Word default **OFF**; Space Sabotage default **ON**. Controls whether `partnerIds` names are displayed on the private role reveal card.
+  - Space Sabotage Eliminate picker **always excludes all imposters** (`target.role === 'imposter'` is rejected in the reducer regardless of this toggle) so imposters can never accidentally kill a partner or themselves.
 
 ---
 
 ## 4. Screen Map & Player Flows
 
 ```text
-Splash / Home (Mode Selection + Mode Descriptions + How to Play)
-  ├── [How to Play Modal] ── (per-mode illustrated rules, examples, scoring)
-  ├── [Word Packs Manager] ── Built-in tabs / Custom packs CRUD / Undercover pairs / Import-Export
-  ├── [Settings] ── Sound, Haptics, Keep Screen Awake, Theme, Default Timers, Scoring Weights
-  └── [Select Mode → Play]
-        └── Mode Setup Screen
-              ├── Shared: Player Roster (add/remove/edit/emoji), 1–3 Imposters, Voting Mode, Tie Rule
-              ├── Secret Word: Active Word Packs, Hint Level, Know Fellow Imposters, Wrong-Vote Rule, Timers
-              ├── Undercover: Active Pair Packs, Difficulty, Last-Guess Toggle, Parity Count, Timers
-              └── Space Sabotage: Imposter Count (1–2), Tasks per Turn (1–3), Confirm Ejects, Eject Rule, Discussion Timer
-                    └── Role Reveal Loop (Pass → Hold to Reveal → Hide & Pass)
-                          ├── Secret Word → Clue Round Tracker + Discussion Timer
-                          │      └── Voting → (Tie Revote / Civilian Out loop) → Final Guess (if applicable) → Results & Scores
-                          ├── Undercover → Description Order Tracker + Timer
-                          │      └── Voting → Elimination Reveal → (Last Guess / Parity check / Next Round loop) → Results & Scores
-                          └── Space Sabotage → Private Action Turns (Mini-games / Eliminate / Sabotage)
-                                 └── Report / Meeting → Discussion Timer → Voting → Eject → Win Check (loop or Results & Scores)
-                                                                        └── Results: [Next Round] [Podium / End Session] [Home]
+Home (Mode Selection + Mode Descriptions + How to Play + Resume Card when session exists)
+  ├── [How to Play Modal] ── RulesModal (per-mode rules steps, example round, scoring table, tips)
+  ├── [Word Packs Manager] ── Word Packs tab (built-in toggles + custom CRUD) / Undercover Pairs tab (category toggles + custom pairs) / Import-Export JSON
+  ├── [Settings] ── Theme (Dark/Light), Reduce Motion, Sound FX, Haptics, Keep Screen Awake, Hold-to-Reveal Duration, Clear Session / Delete Custom Data / Reset Settings
+  └── [Play on ModeCard] ── also "Resume Game" on Home's saved-session card → Screen { name: 'play' }
+        └── Mode Setup Screen (SetupView)
+              ├── Shared: PlayerRosterEditor (add/remove/rename/emoji), Imposter Stepper (bounded by getMaxImposters), Imposters Know Each Other toggle,
+              │           Discussion Timer (45/60/90/120s), Voting Mode (Secret Ballot / Open Group Vote), Vote Rule (Most Votes / Strict Majority),
+              │           Tie Rule (Revote Once / No Elimination)
+              ├── Secret Word: Active Word Packs (chips/toggles, All/None), Hint Level (No Hint / Category / Category + 1st Letter), Wrong-Vote Rule, Confirm Ejects
+              ├── Undercover: Active Pair Categories (All/None), Difficulty Filter (All/Easy/Medium/Tricky), Undercover Last Guess toggle (Confirm Ejects toggle is hidden for Undercover in SetupView: `{mode !== 'undercover' && ...}`)
+              └── Space Sabotage: Tasks per Turn Stepper (1–3), Confirm Ejects toggle
+                    └── Role Reveal Loop (RevealView: Pass → Hold to Reveal → Got it — Hide & Pass → ADVANCE_REVEAL → START_CLUES / START_DESCRIBE / BEGIN_ACTION_PHASE)
+                          ├── Secret Word → clues (TurnOrderTracker + NEXT_SPEAKER / GO_TO_DISCUSSION) → discussion (DiscussionPanel)
+                          │      └── voting (BallotScreen) → vote-result (VoteResultPanel) → [revote | skip/none → next clues | eliminate → elimination-reveal]
+                          │           → CONTINUE_AFTER_ELIMINATION → [final-guess (FinalGuessPanel) | next clues | round-over (parity / wrong-vote-imposter-wins)]
+                          ├── Undercover → describe (TurnOrderTracker + NEXT_SPEAKER / GO_TO_DISCUSSION) → discussion (DiscussionPanel)
+                          │      └── voting → vote-result → [revote | skip/none → next describe | eliminate → elimination-reveal]
+                          │           → CONTINUE_AFTER_ELIMINATION → [last-guess (FinalGuessPanel) | next describe | round-over (parity / undercover-caught)]
+                          └── Space Sabotage → action-shield → action-turn → [minigame (MiniGameHost) | eliminate picker | sabotage picker]
+                                 └── report ("Body Reported!" / "No bodies found" + CALL_EMERGENCY_MEETING) → discussion → voting → vote-result
+                                        → [revote | skip/none → next action phase | eject-result → CONTINUE_AFTER_EJECTION → next action phase or round-over]
+                                        (reactor CHECK_TIMERS runs across all non-reveal/non-round-over phases)
+                                              └── round-over → ResultsView (rendered by App when phase === 'round-over'):
+                                                     [Next Round] [Edit Players] [Final Podium → PodiumView] [Home (clears session)]
 ```
 
-### Key Reusable Screens & Components
-- **`ModeCard`** — icon, accent border/glow, name, tagline, badges, description, `Play` & `How to Play` CTAs.
-- **`RulesModal`** — renders structured mode rules JSON (steps, example, scoring table, tips) so all 3 descriptions & rules live in one content file (`src/data/modesContent.ts`).
-- **`PlayerRosterEditor`** — add player input with `Enter` shortcut, emoji avatar picker, inline rename, remove button (min player guard per mode).
-- **`HoldToRevealCard`** — full-screen privacy shield (*"Pass to Sam"*), press-and-hold 0.7s circular progress button to reveal role/word, release-to-hide option, big *"Got it — Hide & Pass"* button.
-- **`TurnOrderTracker`** — chips showing all living players in speaking order with the active speaker highlighted, `Done` to advance, `Skip Speaker` (for eliminated/AFK).
-- **`TimerRing`** — SVG circular progress, wall-clock accurate, sound/haptic callbacks.
-- **`BallotScreen`** — Secret Ballot wrapper (pass shield per voter) or Open Vote tally grid; reusable across all 3 modes.
-- **`ResultsScreen`** — winner banner (Civilians vs Imposters vs Crewmates), reveal of all roles and words, round points breakdown, running leaderboard, Next Round / Podium / Home actions.
+### Key Reusable Screens & Components (as-built paths)
+- **`ModeCard.tsx`** — icon, accent border/glow, name, tagline, badges (player count, minutes, vibe tag), description, `Play` & `How to Play` CTAs.
+- **`RulesModal.tsx`** — renders `MODES_CONTENT[mode]` (`src/data/modesContent.ts`: rules steps, `exampleRound`, `scoringTable`, win conditions, tips, accent color, icon). Used both on Home and from the in-game header Rules button.
+- **`ui.tsx`** (single primitives file, rather than a `ui/` folder) — `Button` (`variant`: primary/secondary/outline/ghost/danger/elevated, `size`, `accent`, `fullWidth`), `Card`, `Badge`, `Modal`, `Toggle`, `SegmentedControl` (generic over `string | number`), `Stepper`, `FieldLabel`, `inputClass`, `getContrastText`. (No separate `Sheet` primitive — `Modal` is used for sheets/dialogs.)
+- **`PlayerRosterEditor.tsx`** — add player input (Enter shortcut), avatar emoji picker, inline rename, remove button, min/max player guard per mode.
+- **`HoldButton.tsx` + `HoldToRevealCard.tsx`** — `HoldButton` fills over `holdMs` (default 700ms; `holdSeconds * 1000` in `HoldToRevealCard`, 400ms in secret ballot, 500ms in Sabotage shields), cancels hold on pointer up/leave/blur/`visibilitychange`, fires `onComplete` via `setTimeout` when held to completion (works with touch/pointer and keyboard). `HoldToRevealCard` renders the neutral pass shield (`data-testid="pass-shield"`, *"Pass the device to {name}"*) until unlocked, renders secret `children` **only when `unlocked === true`** (`data-testid="secret-reveal-card"`), and locks & advances on the *"Got it — Hide & Pass"* button (locks immediately on `visibilitychange`/`blur` via `usePrivacyGuard`, and on player change).
+- **`RevealView.tsx`** — shared reveal-loop view across all 3 modes, built on `HoldToRevealCard` and `ADVANCE_REVEAL` (transitions to `BEGIN_ACTION_PHASE` / start clues / start describe once `revealIndex` reaches player count).
+- **`TurnOrderTracker.tsx`** — chips showing living players in speaking order with active speaker highlighted and advance controls.
+- **`TimerRing.tsx`** — SVG circular progress + `formatTimer` (`M:SS`), wall-clock `useWallClockTimer` (`src/hooks/useWallClockTimer.ts`), Start/Pause/Restart, +30s, Reset, final-10s tick + time-up sound/vibrate.
+- **`DiscussionPanel.tsx`** — wraps `TimerRing` and voting-mode switch (`onChangeVotingMode`) plus `Start Voting` CTA.
+- **`BallotScreen.tsx` + `VoteResultPanel.tsx`** — `BallotScreen` implements Secret Ballot (per-voter shield + 400ms `HoldButton` confirm) and Open Vote submission for all 3 modes; `VoteResultPanel` renders `tallyVotes` bars and handles continue/revote flow. Voting UI lives directly inside the three `*PlayView.tsx` files (no standalone `VoteView.tsx`).
+- **`FinalGuessPanel.tsx`** — private hold shield (hides guesser name if `guesserName` is null), guess input, `evaluateGuess` close-match game-master confirm prompt; shared by Secret Word and Undercover (no separate `FinalGuessView.tsx`).
+- **`TaskBar.tsx`** — Crew Task Bar progress bar for Space Sabotage with Comms Scramble support.
+- **`ScoreboardPanel.tsx`** — live totals, last-round deltas, and completed-round count.
+- **`ResultsView.tsx`** — winner banner (`outcome.reason`), reveal of roles/words/imposters, round points breakdown, `ScoreboardPanel`, `session.history` log, and `Next Round` / `Edit Players` / `Final Podium` / `Home` actions.
 
 ---
 
@@ -254,13 +293,13 @@ Splash / Home (Mode Selection + Mode Descriptions + How to Play)
 
 Pass-and-play lives or dies on **screen privacy**. These are first-class requirements, not polish:
 
-1. **Neutral Pass Screens:** Between every private screen, show a full-screen opaque screen with the next player's name and zero game state visible.
-2. **Hold-to-Reveal (0.7s):** Role/word only renders while holding (or after hold completes and until *Hide* is tapped — configurable *"Hold to peek"* vs *"Hold to unlock, tap to hide"*; default: hold to unlock, auto-hide on screen blur/visibilitychange).
-3. **App-Switch / Screen-Lock Protection:** Listen for `document.visibilitychange` and `window.blur` during any reveal or private turn → immediately snap back to the neutral pass screen so nobody who picks up the phone sees someone else's role.
-4. **No Spoiler Notifications:** Never put words/roles in `document.title` or PWA notifications.
-5. **Dead/Ghost Handling:** Eliminated players are clearly marked with a ghost badge and skipped automatically in clue/vote/action order.
-6. **Back-Button Safety:** During an active round, pressing browser Back or top-bar Home opens a confirmation sheet (*"Leave round? Scores for completed rounds are kept."*) so one mis-tap doesn't kill a 15-minute game.
-7. **Refresh Recovery:** Persist active game state (including current phase and private assignments) to `localStorage` on every state transition. On reload, land on a neutral **"Round in Progress — Tap to Resume"** screen (never directly on a revealed role) so the group picks up where it left off.
+1. **Neutral Pass Screens:** Every private reveal (`HoldToRevealCard`), secret ballot voter (`BallotScreen`), final guess (`FinalGuessPanel`), and Space Sabotage private turn (`action-shield` / turn handoff) starts on a neutral screen showing only the next player/voter name and avatar — secret `children` are **conditionally rendered only after unlock** (not merely hidden with CSS, so secrets are never in the DOM while locked).
+2. **Hold-to-Reveal (default 0.7s):** `HoldButton` requires holding continuously for `holdMs` (`holdSeconds` setting: **0.4s Quick / 0.7s Standard (default) / 1.0s Extra Safe** in `SettingsView`). Behavior is **"hold to unlock, tap to hide"**: once unlocked the secret stays visible until *"Got it — Hide & Pass"* (or `visibilitychange`/`blur`) relocks it — there is no release-to-hide or "Hold to peek" mode switch. Releasing early cancels and resets progress. `HoldButton` also listens to `visibilitychange` to cancel an in-progress hold.
+3. **App-Switch / Screen-Lock Protection (`src/hooks/usePrivacyGuard.ts`):** Attaches `document.visibilitychange` (fires callback when `document.visibilityState === 'hidden'`) and `window` `blur` listeners while unlocked → immediately calls `setUnlocked(false)` in `HoldToRevealCard` and relocks Space Sabotage's `PrivateTurnMenu` shield so secrets vanish when switching apps, locking the phone, or clicking away. Reveal index (`revealIndex`) does not advance until *"Got it — Hide & Pass"* is tapped, so re-locking keeps the same player on their pass shield.
+4. **No Spoiler Notifications:** `document.title` is static (`"Imposter Party"` in `index.html`) and never contains words or roles; no push notifications are used.
+5. **Dead/Ghost Handling:** Eliminated players (`isAlive: false`) are marked with ghost badges in trackers/grids and excluded from `turnOrder` (`buildTurnOrder`), `votingVoterIds` (and alive-only target checks), `actionQueue` (Space Sabotage), and Secret Word parity counts.
+6. **Back-Button & Home Safety (as-built):** Because `App.tsx` uses **local React state** for screen selection (`screen`) and never pushes browser history entries during gameplay, the browser Back button cannot step backwards into a previously revealed role or skip game phases. Clicking the in-game header's mode title or Home icon navigates to Home **without clearing the session** (game autosaves continuously; Home shows the Resume card). Note: a `window.confirm` leave sheet is **not** currently attached to the in-game Home button (the confirm dialog is used on Home's **Discard** button to prevent accidental session deletion). Leaving mid-round via **Results → Home** explicitly calls `clearSession()` because that round is already over.
+7. **Refresh Recovery:** Zustand `persist` writes `imposter.session.v1` synchronously on every store update (including current `phase`, role assignments, `votes` cast so far, `currentVoterIndex`, `actionQueue`, scores, and `usedWordKeys`/`usedPairIds`). On page reload `App.tsx` initializes `screen` to `{ name: 'home' }`, so the player always sees the neutral **"Game In Progress — Resume Game"** card first. Resuming restores the exact `round` phase; if the phase is `'reveal'` it mounts `HoldToRevealCard` at `revealIndex` in its locked state, and in `'voting'` secret ballot `BallotScreen` resumes at `currentVoterIndex` with previous votes already stored and hidden.
 
 ---
 
@@ -274,13 +313,12 @@ Pass-and-play lives or dies on **screen privacy**. These are first-class require
     - Undercover: Cyber Cyan `#22D3EE`
     - Space Sabotage: Solar Orange/Crimson `#FB923C` / `#F43F5E`
   - Semantic: Success mint `#34D399`, Danger coral `#FB7185`, Warning amber `#FBBF24`.
-- **Typography:** `Fredoka` or `Space Grotesk` for playful display headings, `Inter` for body/UI; bundle fonts locally (self-hosted via `@fontsource`) so PWA works **fully offline** with zero external requests.
-- **Shape & Depth:** Rounded-3xl cards, 2px neon borders with soft outer glow (`box-shadow` using accent at 25% opacity), bold pill buttons with tactile press scale (`active:scale-95`).
-- **Motion (`framer-motion` / `motion`):**
-  - Card flip animation on role reveal (respect `prefers-reduced-motion` and Settings → Reduce Motion).
-  - Smooth pass-shield slide transitions so private content never flashes during route changes (always render neutral shield *above* transition layer).
-  - Animated vote tally bars, task bar fill, and score count-ups.
-  - `canvas-confetti` bursts on win screens and podium.
+- **Typography (as-built):** `Fredoka` (weights 600, 700 — `.font-display`, fallback `'Space Grotesk'`), `Space Grotesk` (500, 700 — utility class), and `Inter` (400, 500, 600, 700 — body/UI `font-family` in `src/index.css`), all bundled locally via `@fontsource/*` CSS imports in `src/main.tsx` (no Google Fonts CDN or external requests).
+- **Shape & Depth:** Rounded-3xl / rounded-2xl cards, 2px neon borders with soft outer glow (`box-shadow` using accent at low opacity), bold pill buttons with tactile press scale (`active:scale-95`). Theme tokens are CSS custom properties consumed by semantic utility classes (`.surface`, `.surface-elevated`, `.text-main`, `.text-dim`, `.border-theme`, `.app-shell`) with `[data-theme='light']` overrides; `applySettingsSideEffects` sets `document.documentElement.dataset.theme` plus `.dark` / `.light` classes.
+- **Motion (as-built):**
+  - Animations use **CSS transitions / keyframes** (`transition`, `active:scale-95`, `width ${holdMs}ms linear` progress bars on `HoldButton`, vote tally bars, task bar fill). Although `framer-motion` v11 is present in `package.json` dependencies, current components do **not** import `framer-motion` (keeps bundle light and transitions simple).
+  - Privacy over animation: because locked cards never mount secret DOM nodes and transitions apply to neutral shells, private content never flashes during transitions.
+  - `canvas-confetti` bursts via `src/utils/confetti.ts` (`fireCelebration(reduceMotion)`) on win/results and podium; suppressed when `reduceMotion` is enabled (`SettingsView` Reduce Motion toggle; `prefers-reduced-motion` also respected in CSS).
 - **Mobile Ergonomics:**
   - Designed mobile-first down to **320px width**, scaling cleanly to tablet/desktop (`max-w-3xl` container on large screens so it's comfortable at a table).
   - Primary tap targets minimum **48×48px**; sticky bottom action bar so main CTA is always thumb-reachable without scrolling.
@@ -291,423 +329,447 @@ Pass-and-play lives or dies on **screen privacy**. These are first-class require
 
 ## 7. Technical Architecture
 
-### 7.1 Stack & Libraries
+### 7.1 Stack & Libraries (as installed in `package.json`)
 | Layer | Technology | Purpose |
 |---|---|---|
-| Build / Dev | **Vite 6 + TypeScript 5 (strict)** | Fast dev server, HMR, static production bundle |
-| UI | **React 19** (or 18.3 stable), **Tailwind CSS v4**, **lucide-react** | Component UI & styling |
-| Animation | **motion** (Framer Motion), **canvas-confetti** | Role flips, transitions, celebrations |
-| State | **Zustand** (+ `persist` middleware) | Global game session, settings, custom packs; versioned localStorage persistence |
-| Routing / Screens | Explicit phase-driven screen renderer inside active round + lightweight router (`react-router-dom` or state-based navigation) | Game flow is driven by state machine `phase`, never URL navigation that could bypass pass screens |
-| Sound | Web Audio API synthesizer (custom `sound.ts`, zero audio file downloads needed; optional short `.mp3`/`.ogg` effects) | Reveal sting, tick, time-up, win fanfare — 100% offline |
-| PWA | **vite-plugin-pwa** (Workbox) | Service worker, offline caching of app shell & fonts, installable manifest, icons |
-| Persistence | `localStorage` via Zustand `persist` | Custom packs, settings, roster, scores, active session autosave (~5MB is plenty: 1,000 words ≈ 30KB) |
-| Node.js | Node 20+ LTS scripts (`scripts/validate-packs.mjs`) + minimal production static server (`server/index.mjs`, zero-dep Node `http` or Express) | Validates all word/pair JSON before build; serves `dist/` with SPA fallback & caching headers for LAN play (`npm start` → friends on same Wi-Fi can also open it in a browser) |
-| Testing | **Vitest**, **@testing-library/react**, **Playwright** | Engine unit tests, component tests, E2E pass-and-play flows |
+| Build / Dev | **Vite ^6.0.5** (6.4.6 installed) + **TypeScript ~5.7.2** (`strict`, `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch`, `resolveJsonModule`, `isolatedModules`, target ES2022) | Dev server (`host: true`, port **5173**), HMR, `tsc --noEmit` typecheck, static production bundle |
+| UI | **React ^18.3.1** (not 19), **Tailwind CSS ^4.0.0** via `@tailwindcss/vite`, **lucide-react ^0.468.0** | Component UI, CSS-variable dark/light theme tokens, offline icons |
+| Animation | **CSS transitions/keyframes** + **canvas-confetti ^1.9.3** (wrapped in `src/utils/confetti.ts`). `framer-motion ^11.15.0` is installed in `dependencies` but not imported by components. | Pass shields, hold progress bars, tally/task bars, win/podium confetti |
+| State | **Zustand ^5.0.2** + `persist` middleware (`version: 1`) | `useSessionStore` (session, scores, history, saved roster), `usePacksStore` (custom packs/pairs, active toggles), `useSettingsStore` (app preferences + side effects) |
+| Routing / Screens | **State-based screen union** in `src/App.tsx` (`useState<Screen>`) + `round.phase` inside active game. `react-router-dom` is **not used**. | Game flow driven by pure reducer `phase`; browser URL/history never bypasses pass shields |
+| Fonts | **@fontsource/fredoka**, **@fontsource/inter**, **@fontsource/space-grotesk** | Locally bundled woff2 fonts for 100% offline typography |
+| Sound & Haptics | Web Audio API synthesizer (`src/utils/sound.ts`, zero audio files) + `navigator.vibrate` wrapper (`src/utils/haptics.ts`) | Reveal sting, tick, time-up, win fanfare — 100% offline, with global enabled flags set by settings |
+| PWA | **vite-plugin-pwa ^0.21.1** (Workbox `generateSW`) | `registerType: 'autoUpdate'`, manifest `Imposter Party` / short name `Imposter`, `theme_color` & `background_color` `#0B0E1A`, `display: 'standalone'`, `orientation: 'portrait'`, icons (192, 512, maskable 512, svg any), `globPatterns` covering `js,css,html,ico,png,svg,woff,woff2,webmanifest`, `navigateFallback: '/index.html'`. **PWA plugin is skipped in `mode === 'test'`** so Vitest never loads Workbox. `App.tsx` dynamically imports `virtual:pwa-register` (`registerSW({ immediate: true })`) only in `import.meta.env.PROD`. |
+| Persistence | `localStorage` via Zustand `persist` (keys in §8.3) | Custom packs, settings, saved roster, scores, active session autosave; `src/utils/storage.ts` also provides try/catch `safeReadJson`/`safeWriteJson`/`safeRemove` helpers |
+| Node.js | Node **v22.24.0** (local install at `~/.local/node`, symlinks in `~/.local/bin`) — zero-dep scripts `scripts/validate-packs.mjs` & `scripts/generate-icons.mjs`, zero-dep static server `server/index.mjs` (`node:http`, port `4173` via `PORT`, host `0.0.0.0` via `HOST`) | Validates packs/pairs before build (`prebuild`); serves `dist/` with SPA fallback to `index.html`, path-traversal guard, immutable 1-year caching for `/assets/*`, `no-cache` for HTML/manifest, `Service-Worker-Allowed: /`, and prints LAN IPv4 URLs |
+| Testing | **Vitest ^2.1.8** (`jsdom ^25.0.1`, globals enabled, `css: false`, `setupFiles: ['./src/test/setup.ts']`, include `src/**/*.{test,spec}.{ts,tsx}`), **@testing-library/react ^16.1.0**, **@testing-library/jest-dom ^6.6.3**, **@testing-library/user-event ^14.5.2**, **@vitest/coverage-v8** (coverage scoped to `src/engine/**/*.ts` excluding types/tests) | Engine & store unit tests + React component/integration tests. **Playwright is NOT installed** — RTL integration tests replace Playwright E2E for this local pass-and-play app. |
 
-### 7.2 Project Structure
+**npm scripts (as-defined in `package.json`):**
+```json
+{
+  "dev": "vite",
+  "validate": "node scripts/validate-packs.mjs",
+  "prebuild": "npm run validate",
+  "build": "tsc --noEmit && vite build",
+  "preview": "vite preview",
+  "start": "node server/index.mjs",
+  "typecheck": "tsc --noEmit",
+  "test": "vitest run",
+  "test:watch": "vitest",
+  "test:coverage": "vitest run --coverage"
+}
+```
+`prebuild` runs `validate` automatically before `build` (so `npm run build` validates JSON packs, runs strict `tsc --noEmit`, then builds Vite + generates `dist/manifest.webmanifest` and Workbox service worker).
+
+### 7.2 Project Structure (actual files on disk)
 ```text
 imposter/
 ├── plan.md
-├── package.json
+├── package.json / package-lock.json
 ├── tsconfig.json
-├── vite.config.ts
-├── index.html
+├── vite.config.ts                   # React + Tailwind v4 + PWA (non-test) + Vitest config
+├── index.html                       # #root mount, theme-color, apple-mobile-web-app meta, static title
+├── .gitignore                       # node_modules, dist, dev-dist, coverage, playwright-report, etc.
+├── README.md                        # PENDING — to be written in Phase 6/7 wrap-up
 ├── public/
-│   └── icons/                     # PWA icons (192, 512, maskable, apple-touch)
+│   ├── favicon.svg
+│   └── icons/                       # icon.svg, icon-192.png, icon-512.png, apple-touch-icon.png
 ├── server/
-│   └── index.mjs                  # Node static server for dist/ (SPA fallback, proper MIME/cache headers)
+│   └── index.mjs                    # Zero-dep Node static server for dist/ (port 4173, SPA fallback, LAN URLs)
 ├── scripts/
-│   └── validate-packs.mjs         # Validates JSON schema, unique IDs, non-empty pairs, counts
+│   ├── validate-packs.mjs           # Validates JSON packs & pairs (runs in prebuild / npm run validate)
+│   └── generate-icons.mjs           # Zero-dep PNG generator (zlib + CRC32) for PWA icons
 ├── src/
-│   ├── main.tsx
-│   ├── App.tsx                    # Top-level shell, Resume banner, view routing
-│   ├── index.css                  # Tailwind + neon theme tokens & utilities
+│   ├── main.tsx                     # Imports @fontsource CSS weights + index.css, mounts <App /> in StrictMode
+│   ├── App.tsx                      # State-based screen switcher, in-game header, Scoreboard & Rules modals
+│   ├── vite-env.d.ts                # vite/client + vite-plugin-pwa/client type references
+│   ├── index.css                    # Tailwind v4 import, dark/light CSS vars, neon tokens & utility classes
 │   ├── data/
-│   │   ├── modesContent.ts        # Mode names, taglines, descriptions, rules steps, examples, scoring tables
-│   │   ├── packs/                 # Built-in Secret Word packs (food.json, places.json, etc.)
-│   │   ├── pairs/                 # Undercover word pairs (paired by category & difficulty)
-│   │   └── sabotageTasks.ts        # Task & sabotage configuration metadata
-│   ├── engine/                    # PURE TypeScript, zero React dependencies (unit-testable & future server-ready)
-│   │   ├── types.ts               # GameMode, Phase, Player, RoleAssignment, Vote, SessionState...
-│   │   ├── rng.ts                 # Fisher-Yates shuffle using crypto.getRandomValues
-│   │   ├── roster.ts              # Validation of player count / imposter count bounds
-│   │   ├── voting.ts              # Ballot tally, majority/plurality rules, tie detection, revote filtering
-│   │   ├── scoring.ts             # Score calculation per mode & outcome reason
-│   │   ├── wordMatch.ts           # Normalization + Levenshtein fuzzy match helper
-│   │   ├── secretWord/
-│   │   │   ├── reducer.ts         # Transitions: setup → reveal → clues → discuss → vote → finalGuess → results
-│   │   │   └── engine.test.ts
-│   │   ├── undercover/
-│   │   │   ├── reducer.ts         # reveal → describe → vote → eliminate → lastGuess / nextDescribe → results
-│   │   │   └── engine.test.ts
-│   │   └── sabotage/
-│   │       ├── reducer.ts         # reveal → actionTurns → report → discussion → vote → eject → winCheck loop
-│   │       ├── tasks.ts           # Task assignment, task bar math, kill cooldown, sabotage timers, parity
-│   │       └── engine.test.ts
+│   │   ├── modesContent.ts          # MODES_CONTENT, MODE_LIST (taglines, descriptions, rules, examples, scoring)
+│   │   ├── sabotageTasks.ts         # MINIGAME_LIST metadata & sabotage display config
+│   │   ├── packs/                   # index.ts + food/places/movies/animals/objects/sports/music/professions .json
+│   │   └── pairs/                   # index.ts (pickNextWord, pickNextPair, filterPairs) + undercover-pairs.json
+│   ├── engine/                      # PURE TypeScript, zero React imports
+│   │   ├── types.ts                 # GameMode, configs, phases, RoundState union, SessionPlayer, WordPack, WordPair
+│   │   ├── rng.ts                   # createSeededRng, makeRng (seeded PRNG or crypto fallback), shuffle, pickRandom
+│   │   ├── roster.ts                # Player bounds, getMaxImposters, clampImposterCount, createRosterPlayer, buildTurnOrder
+│   │   ├── voting.ts                # Vote, VoteResolution, tallyVotes, resolveVote (plurality/majority/ties/revote)
+│   │   ├── ballot.ts                # applyCastVote, applySubmitVotes, isTargetAllowed (BallotSlice)
+│   │   ├── scoring.ts               # computeSecretWordScores, computeUndercoverScores, computeSabotageScores, computeRoundScores
+│   │   ├── wordMatch.ts             # normalizeWord, levenshteinDistance, evaluateGuess ('exact'|'close'|'wrong')
+│   │   ├── secretWord/reducer.ts    # DEFAULT_SECRET_WORD_CONFIG, createSecretWordRound, secretWordReducer
+│   │   ├── undercover/reducer.ts    # DEFAULT_UNDERCOVER_CONFIG, createUndercoverRound, undercoverReducer
+│   │   └── sabotage/reducer.ts      # DEFAULT_SABOTAGE_CONFIG, createSabotageRound, sabotageReducer (task math, cooldowns,
+│   │                                #   sabotage crises, CHECK_TIMERS & win checks live here — no separate tasks.ts)
 │   ├── store/
-│   │   ├── useSessionStore.ts     # Active round state + scoreboard + round history + dispatch(action)
-│   │   ├── usePacksStore.ts       # Active pack selection, custom packs CRUD, used-word tracking, import/export
-│   │   └── useSettingsStore.ts    # Sound, haptics, wake lock, motion, default timers, theme
-│   ├── components/
-│   │   ├── ui/                    # Button, Card, Modal, Sheet, Badge, Input, Toggle, SegmentedControl, Stepper
-│   │   ├── ModeCard.tsx
-│   │   ├── RulesModal.tsx
-│   │   ├── PlayerRosterEditor.tsx
-│   │   ├── HoldToRevealCard.tsx
-│   │   ├── PassShield.tsx
-│   │   ├── TurnOrderTracker.tsx
-│   │   ├── TimerRing.tsx
-│   │   ├── BallotScreen.tsx
-│   │   └── ScoreboardPanel.tsx
+│   │   ├── useSessionStore.ts       # SessionData, startSession, dispatchRound, nextRound, setVotingMode, clearSession
+│   │   ├── usePacksStore.ts         # Custom CRUD, pack/category toggles, atomic import/export, sanitizeWords
+│   │   └── useSettingsStore.ts      # AppSettings, updateSettings, resetSettings, applySettingsSideEffects
+│   ├── components/                  # Flat .tsx files (ui.tsx holds primitives; no ui/ subfolder or Sheet.tsx)
+│   │   ├── ui.tsx                   # Button, Card, Badge, Modal, Toggle, SegmentedControl, Stepper, FieldLabel...
+│   │   ├── ModeCard.tsx, RulesModal.tsx, PlayerRosterEditor.tsx
+│   │   ├── HoldButton.tsx, HoldToRevealCard.tsx
+│   │   ├── TurnOrderTracker.tsx, TimerRing.tsx, DiscussionPanel.tsx
+│   │   ├── BallotScreen.tsx, VoteResultPanel.tsx, FinalGuessPanel.tsx
+│   │   ├── TaskBar.tsx, ScoreboardPanel.tsx
+│   │   └── (PassShield is implemented by the neutral branch of HoldToRevealCard / BallotScreen / private turn shields)
 │   ├── minigames/
-│   │   ├── MiniGameHost.tsx        # Runs mini-game in private turn, reports completion & elapsed time
-│   │   ├── WireConnect.tsx
-│   │   ├── PatternSequence.tsx
-│   │   ├── HoldAndRelease.tsx
-│   │   ├── QuickSort.tsx
-│   │   └── SymbolMatch.tsx
+│   │   ├── MiniGameHost.tsx          # Selects mini-game deterministically + 45s auto-complete safety timeout
+│   │   ├── WireConnect.tsx, PatternSequence.tsx, HoldAndRelease.tsx, QuickSort.tsx, SymbolMatch.tsx
 │   ├── views/
-│   │   ├── HomeView.tsx           # Mode cards + descriptions + How to Play
-│   │   ├── SetupView.tsx          # Per-mode configuration
-│   │   ├── RevealView.tsx
-│   │   ├── SecretWordPlayView.tsx
-│   │   ├── UndercoverPlayView.tsx
-│   │   ├── SabotagePlayView.tsx   # Includes Meeting/Report/Action phases
-│   │   ├── VoteView.tsx
-│   │   ├── FinalGuessView.tsx
-│   │   ├── ResultsView.tsx
-│   │   ├── PodiumView.tsx
-│   │   ├── PacksManagerView.tsx
-│   │   └── SettingsView.tsx
+│   │   ├── HomeView.tsx, SetupView.tsx, RevealView.tsx
+│   │   ├── SecretWordPlayView.tsx, UndercoverPlayView.tsx, SabotagePlayView.tsx
+│   │   └── ResultsView.tsx, PodiumView.tsx, PacksManagerView.tsx, SettingsView.tsx
+│   │       (Vote & Final Guess UIs are shared components embedded in the Play views — no VoteView/FinalGuessView files)
 │   ├── hooks/
-│   │   ├── useWallClockTimer.ts
-│   │   ├── useWakeLock.ts
-│   │   ├── usePrivacyGuard.ts      # visibilitychange/blur → force pass shield
-│   │   └── useConfirmLeave.ts
-│   └── utils/
-│       ├── sound.ts
-│       ├── haptics.ts
-│       ├── storage.ts
-│       └── id.ts
-└── e2e/                           # Playwright end-to-end tests
-    ├── secret-word.spec.ts
-    ├── undercover.spec.ts
-    └── space-sabotage.spec.ts
+│   │   ├── useWallClockTimer.ts, useWakeLock.ts
+│   │   └── usePrivacyGuard.ts        # visibilitychange (hidden) / window blur → force relock
+│   │   (no useConfirmLeave.ts — navigation is state-based so browser Back never replays private steps)
+│   ├── utils/
+│   │   ├── sound.ts, haptics.ts, confetti.ts, storage.ts, id.ts
+│   └── test/
+│       ├── setup.ts                  # jest-dom/vitest, cleanup, store resets, localStorage clear, confetti & AudioContext mocks
+│       └── unit/                     # rng.test.ts, roster.test.ts, voting.test.ts, wordMatch.test.ts (more unit & RTL tests in progress)
+│                                     # (all tests live under src/test/** and are matched by Vitest include 'src/**/*.{test,spec}.{ts,tsx}')
+└── dist/                             # Production build output (index.html, assets, manifest.webmanifest, sw.js)
 ```
 
 ### 7.3 Architectural Principles
-1. **Pure Reducer Engines:** Every game mode's logic lives in pure functions `(state, action) => newState` in `src/engine/`. React views only render current `phase` and dispatch actions.
+1. **Pure Reducer Engines:** Every game mode's logic lives in pure `(state, action) => state` reducers in `src/engine/{secretWord,undercover,sabotage}/reducer.ts` returning the **same state reference unchanged** on invalid actions (views can rely on reference equality). `useSessionStore.dispatchRound(action)` delegates to the matching mode reducer and handles idempotent score/history recording when `phase` becomes `'round-over'`. React views render current `phase` and dispatch actions via `dispatchRound`.
    - Benefits: trivial to unit test every win condition, impossible for UI race conditions to corrupt a vote, and ready to move onto a Node + Socket.io authoritative server later if online rooms are added.
-2. **No URL Routing During Private Phases:** Navigation is derived from `session.phase` so pressing Back cannot skip the Pass Shield.
-3. **Offline-First Everything:** All fonts, icons, sounds, words, and mini-games are bundled locally — no CDN calls.
+2. **Deterministic Seeded PRNG + Crypto Default:** `makeRng(seed?)` uses `createSeededRng(seed)` (deterministic PRNG returning `[0, 1)`) when a non-empty `seed` is supplied and falls back to `crypto.getRandomValues`-based randomness when omitted. `createSecretWordRound` / `createUndercoverRound` / `createSabotageRound` accept `seed?: string | number`, and `StartSessionParams.seed` threads `seed` through `startSession` and `nextRound` (per-round seed derived as `` `${seed}:round:${roundNumber}` ``). `SetupView` accepts an optional `seed` prop, and `pickNextWord` / `pickNextPair` also accept `seed` (salted with used-count). Note: `App.tsx` does **not** auto-parse `?seed=` from the URL (no URL router) — pass `seed` programmatically in tests or via the `SetupView` prop. IDs (`uid`, `roundId`, custom pack IDs) still use `Date.now()` + `Math.random()`.
+3. **No URL Routing During Private Phases:** Top-level screen selection lives in `App.tsx` React state (`'home' | 'setup' | 'play' | 'podium' | 'packs' | 'settings'`), and in-game screen rendering is derived from `session.round.phase` (`round-over` → `ResultsView`, otherwise mode-specific `*PlayView`). Browser Back cannot skip a Pass Shield, and reloading always boots to Home's neutral Resume card.
+4. **Offline-First Everything:** All fonts (`@fontsource`), icons (`lucide-react` + local SVG/PNG), sounds (Web Audio synthesis), words/pairs (bundled JSON via `resolveJsonModule`), and mini-games are bundled into the app and precached by Workbox — zero runtime CDN calls.
 
 ---
 
 ## 8. Data Models & State Machines
 
-### 8.1 Core Types (`src/engine/types.ts`)
+### 8.1 Core Types (as-defined in `src/engine/types.ts` and `src/engine/voting.ts`)
+Key as-built type shapes (matching field names & string literal unions in code; phase strings use **kebab-case** and nullables use `null` rather than `undefined`):
+
 ```ts
 export type GameMode = 'secret-word' | 'undercover' | 'space-sabotage';
+export type PlayerRole = 'civilian' | 'imposter' | 'undercover' | 'crewmate';
+export type HintLevel = 'none' | 'category' | 'category-first-letter';
+export type VotingMode = 'secret' | 'open';
+export type TieRule = 'revote' | 'none';
+export type VoteRule = 'plurality' | 'majority';
+export type WrongVoteRule = 'final-guess' | 'imposter-wins';
 
-export interface Player {
-  id: string;            // crypto.randomUUID()
-  name: string;
-  avatar: string;        // emoji
-  color: string;         // hex accent
-  isActive: boolean;     // present in this session
-}
+export interface RosterPlayer { id: string; name: string; avatar: string; color: string }
 
-export interface PlayerState extends Player {
-  role: 'civilian' | 'imposter' | 'undercover' | 'crewmate';
-  isAlive: boolean;      // false after elimination/ejection (ghost in Space Sabotage)
-  assignedWord?: string; // civilian word, undercover word, or undefined for imposter
-  partnerIds: string[];  // fellow imposters (only revealed if setting allows)
+export interface SessionPlayer extends RosterPlayer { // PlayerState in the original sketch
+  role: PlayerRole;
+  isAlive: boolean;
+  assignedWord?: string;       // set for civilian / undercover / crewmate display as appropriate (undefined for imposter)
+  partnerIds: string[];        // fellow imposters/undercovers; shown on reveal only if setting allows
   tasksCompleted: number;
-  emergencyUsed?: boolean;
+  emergencyUsed: boolean;      // non-optional boolean (default false)
   eliminatedRound?: number;
 }
 
-export interface ScoreEntry {
-  playerId: string;
-  totalPoints: number;
-  lastRoundPoints: number;
+export interface RoundOutcome {
+  winner: 'civilians' | 'imposters' | 'undercover' | 'crewmates';
+  reasonCode: string;          // e.g. 'imposters-majority', 'final-guess-correct', 'imposter-caught',
+                               // 'undercover-parity', 'undercover-last-guess-correct', 'undercover-caught',
+                               // 'task-bar-complete', 'all-imposters-ejected', 'imposter-parity', 'reactor-meltdown'
+  reason: string;              // human-readable explanation shown on Results
 }
 
-export interface WordPack {
-  id: string;
-  name: string;
-  icon: string;
-  accent: string;
-  isCustom: boolean;
-  words: string[];       // for custom packs, plain strings; IDs derived as `${packId}:${index}:${slug}`
-  hintsEnabled?: boolean;
+// Config lives nested on state.config (not flat fields on round):
+export interface SecretWordConfig {
+  imposterCount: number; hintLevel: HintLevel; impostersKnowEachOther: boolean;
+  wrongVoteRule: WrongVoteRule; discussionSeconds: number;
+  voteRule: VoteRule; tieRule: TieRule; confirmEjects: boolean; votingMode: VotingMode;
 }
-
-export interface WordPair {
-  id: string;
-  category: string;
-  difficulty: 'easy' | 'medium' | 'tricky';
-  civilianWord: string;
-  undercoverWord: string;
+export interface UndercoverConfig {
+  undercoverCount: number; difficultyFilter: 'all' | 'easy' | 'medium' | 'tricky';
+  lastGuessEnabled: boolean; discussionSeconds: number;
+  voteRule: VoteRule; tieRule: TieRule; votingMode: VotingMode;
 }
-
-export interface Vote {
-  voterId: string;
-  targetId: string | 'skip';
+export interface SabotageConfig {
+  imposterCount: number; impostersKnowEachOther: boolean; tasksPerTurn: number;
+  confirmEjects: boolean; voteRule: VoteRule; tieRule: TieRule;
+  discussionSeconds: number; killCooldownPhases: number; sabotageCooldownPhases: number;
+  reactorSeconds: number; votingMode: VotingMode;
 }
 
 export type SecretWordPhase =
-  | 'reveal'
-  | 'clues'
-  | 'discussion'
-  | 'voting'
-  | 'revote'
-  | 'eliminationReveal'
-  | 'finalGuess'
-  | 'roundOver';
+  | 'reveal' | 'clues' | 'discussion' | 'voting' | 'vote-result'
+  | 'elimination-reveal' | 'final-guess' | 'round-over';
 
-export interface SecretWordRound {
-  mode: 'secret-word';
-  phase: SecretWordPhase;
-  secretWord: string;
-  packName: string;
-  categoryHint: string;
-  hintLevel: 'none' | 'category' | 'category-first-letter';
-  impostersKnowEachOther: boolean;
-  imposterIds: string[];
-  players: PlayerState[];
-  revealIndex: number;
-  startingPlayerIndex: number;
-  turnOrder: string[];       // playerIds in clue order
-  currentSpeakerIndex: number;
-  clueRoundNumber: number;
-  votes: Vote[];
-  lastEliminatedId?: string;
-  finalGuesserId?: string;
-  finalGuessText?: string;
-  outcome?: RoundOutcome;
+export interface SecretWordRoundState {
+  mode: 'secret-word'; roundId: string; roundNumber: number; phase: SecretWordPhase;
+  secretWord: string; packId: string; packName: string; categoryHint: string;
+  config: SecretWordConfig;
+  players: SessionPlayer[]; imposterIds: string[]; revealIndex: number;
+  turnOrder: string[]; currentSpeakerIndex: number; clueRoundNumber: number;
+  votes: Vote[]; lastVotes: Vote[];              // lastVotes preserved for scoring bonuses
+  votingVoterIds: string[]; currentVoterIndex: number;
+  revoteCandidateIds: string[] | null; isRevote: boolean;
+  lastVoteResolution: VoteResolution | null;
+  lastEliminatedId: string | null; finalGuesserId: string | null;
+  finalGuessText: string; outcome: RoundOutcome | null;
 }
+
+export type UndercoverPhase =
+  | 'reveal' | 'describe' | 'discussion' | 'voting' | 'vote-result'
+  | 'elimination-reveal' | 'last-guess' | 'round-over';
+// UndercoverRoundState mirrors SecretWordRoundState with civilianWord, undercoverWord, pairId,
+// pairCategory, undercoverIds, describeRoundNumber, and config: UndercoverConfig.
+
+export type RoundState = SecretWordRoundState | UndercoverRoundState | SabotageRoundState;
+
+export interface WordPack {
+  id: string; name: string; icon: string; accent: string;
+  description?: string; isCustom: boolean; words: string[];
+  // used-word key is derived in data/pairs/index.ts as `${packId}::${normalizeWord(word)}`
+}
+export interface WordPair {
+  id: string; category: string; difficulty: 'easy' | 'medium' | 'tricky';
+  civilianWord: string; undercoverWord: string;
+}
+
+// Vote & VoteResolution live in src/engine/voting.ts (imported as type into engine/types.ts):
+export interface Vote { voterId: string; targetId: string } // 'skip' is a string targetId
+
+// Scores are stored in SessionData as Record<playerId, number> (scores & lastRoundPoints),
+// not an array of ScoreEntry objects. AnyRoundAction is the union of the 3 modes' Action types.
 ```
 
-### 8.2 Space Sabotage State Machine
+**Exact action unions (`AnyRoundAction = SecretWordAction | UndercoverAction | SabotageAction` in `src/store/useSessionStore.ts`):**
 ```ts
-export type SabotagePhase =
-  | 'reveal'            // each player privately sees Crewmate/Imposter + partner imposters
-  | 'action-shield'     // neutral "Pass to X — Hold to start turn"
-  | 'action-turn'       // private turn: choose action (Crew: Do Task / Fix Crisis; Imposter: Fake Task / Eliminate / Sabotage)
-  | 'minigame'          // active task mini-game for current player
-  | 'report'            // Body Reported! or No bodies found (or Reactor crisis triggered)
-  | 'discussion'        // timed debate + Call Meeting handled here/next phase
-  | 'voting'            // secret ballot / open vote
-  | 'eject-result'      // ejection reveal (respecting Confirm Ejects)
-  | 'round-over';       // victory screen + scoring
+export type SecretWordAction =
+  | { type: 'ADVANCE_REVEAL' }
+  | { type: 'START_CLUES' }                 // requires phase 'reveal' && revealIndex >= players.length
+  | { type: 'NEXT_SPEAKER' }                // advances currentSpeakerIndex; at end of turnOrder -> 'discussion'
+  | { type: 'GO_TO_DISCUSSION' }            // 'clues' -> 'discussion'
+  | { type: 'START_VOTING' }                // 'discussion' -> 'voting' (also used to start votes from discussion)
+  | { type: 'CAST_VOTE'; voterId: string; targetId: string }
+  | { type: 'SUBMIT_VOTES'; votes: Vote[] }
+  | { type: 'RESOLVE_VOTE_RESULT'; nextStartingCursor?: number }
+  | { type: 'CONTINUE_AFTER_ELIMINATION'; nextStartingCursor?: number }
+  | { type: 'SUBMIT_FINAL_GUESS'; guess: string; isCorrect?: boolean };
 
-export interface SabotageState {
+export type UndercoverAction =
+  | { type: 'ADVANCE_REVEAL' }
+  | { type: 'START_DESCRIBE' }               // 'reveal' (all revealed) -> 'describe'
+  | { type: 'NEXT_SPEAKER' }                 // end of describe turnOrder -> 'discussion'
+  | { type: 'GO_TO_DISCUSSION' }             // 'describe' -> 'discussion'
+  | { type: 'START_VOTING' }
+  | { type: 'CAST_VOTE'; voterId: string; targetId: string }
+  | { type: 'SUBMIT_VOTES'; votes: Vote[] }
+  | { type: 'RESOLVE_VOTE_RESULT' }          // skip/none -> next 'describe' round; revote -> 'voting'; eliminate -> 'elimination-reveal'
+  | { type: 'CONTINUE_AFTER_ELIMINATION'; nextStartingCursor?: number }
+  | { type: 'SUBMIT_LAST_GUESS'; guess: string; isCorrect?: boolean };
+
+// SabotageAction is listed in §8.2 below.
+```
+
+`UndercoverRoundState` fields (exact): `mode: 'undercover'`, `roundId`, `roundNumber`, `phase: UndercoverPhase`, `civilianWord`, `undercoverWord`, `pairId`, `pairCategory`, `config: UndercoverConfig`, `players`, `undercoverIds`, `revealIndex`, `turnOrder`, `currentSpeakerIndex`, `describeRoundNumber`, `votes`, `lastVotes`, `votingVoterIds`, `currentVoterIndex`, `revoteCandidateIds`, `isRevote`, `lastVoteResolution`, `lastEliminatedId`, `finalGuesserId`, `finalGuessText`, `outcome`. `AnyRoundAction` is exported from `src/store/useSessionStore.ts` (not `types.ts`).
+
+### 8.2 Space Sabotage State Machine (as-defined in `src/engine/types.ts`)
+```ts
+export type SabotageKind = 'reactor' | 'lights-out' | 'comms-scramble';
+
+export interface SabotageCrisis {
+  type: SabotageKind;
+  endsAt?: number;              // wall-clock epoch ms, set only for 'reactor'
+}
+
+export type SabotagePhase =
+  | 'reveal'          // each player privately sees Crewmate/Imposter (+ partner names if enabled)
+  | 'action-shield'   // neutral "Pass to X — hold to start turn" (actionQueue[0] is next actor)
+  | 'action-turn'     // private menu: Crew: Do Tasks / Fix Sabotage / Emergency Meeting; Imposter: Fake Task / Eliminate / Sabotage
+  | 'minigame'        // MiniGameHost active for currentActorId (isFakeTask flag distinguishes real vs fake)
+  | 'report'          // "Body Reported!" (eliminatedRound === roundNumber) or "No bodies found"
+  | 'discussion'      // timed debate via TimerRing
+  | 'voting'          // secret ballot / open vote
+  | 'vote-result'     // VoteResultPanel tally + revote/continue decision via RESOLVE_VOTE_RESULT
+  | 'eject-result'    // ejection reveal (respecting confirmEjects) via CONTINUE_AFTER_EJECTION
+  | 'round-over';     // victory screen + idempotent scoring
+
+export interface SabotageRoundState {
   mode: 'space-sabotage';
   phase: SabotagePhase;
-  players: PlayerState[];
+  roundId: string;
+  roundNumber: number;          // action phase number (starts at 1; increments in startNewActionPhase)
+  config: SabotageConfig;       // tasksPerTurn, confirmEjects, killCooldownPhases, sabotageCooldownPhases, reactorSeconds...
+  players: SessionPlayer[];
   imposterIds: string[];
   revealIndex: number;
-  actionQueue: string[];          // living playerIds yet to take a turn this phase
-  currentActorId?: string;
-  actionSubStep: 'choose' | 'pick-target' | 'pick-sabotage' | 'task-in-progress';
-  tasksPerCrewmate: number;       // 1–3, default 2 per turn, target tasks scaled by player count
-  totalTaskGoal: number;          // fixed at round start: startingCrewCount × 6 units (e.g., 4 crew = 24 units)
-  taskProgressUnits: number;      // completed units toward totalTaskGoal
-  killUsedThisPhase: boolean;     // shared 1-kill-per-phase cap
-  lastKillRound: number;
-  roundNumber: number;
-  activeSabotage: null | {
-    type: 'reactor' | 'lights-out' | 'comms-scramble';
-    // reactor: countdown ms + how many fixes needed
-    endsAt?: number;              // wall-clock ms for Reactor Meltdown countdown
-    fixesRequired: number;
-    fixesDone: number;
-  };
+  actionQueue: string[];        // remaining living playerIds yet to act this phase (shifted in endActorTurn)
+  currentActorId: string | null;
+  tasksThisTurn: number;        // tasks completed in current actor's turn (compared to config.tasksPerTurn)
+  isFakeTask: boolean;          // true when current minigame run is an imposter fake task
+  totalTaskGoal: number;        // startingCrewCount * config.tasksPerTurn * 3 (default 2 => startingCrewCount * 6)
+  taskProgressUnits: number;    // sum of real task completions, clamped to totalTaskGoal
+  killUsedThisPhase: boolean;   // max 1 kill per action phase across all imposters
+  lastKillRound: number;        // initialized to -999; kill cooldown check: roundNumber - lastKillRound <= killCooldownPhases
+  lastSabotageRound: number;    // initialized to -999; sabotage cooldown check likewise against sabotageCooldownPhases
+  activeSabotage: SabotageCrisis | null;
   votes: Vote[];
-  lastEjectedId?: string;
-  outcome?: RoundOutcome;
+  votingVoterIds: string[];
+  currentVoterIndex: number;
+  revoteCandidateIds: string[] | null;
+  isRevote: boolean;
+  lastVoteResolution: VoteResolution | null;
+  lastEjectedId: string | null;
+  outcome: RoundOutcome | null;
 }
 ```
 
-### 8.3 Persistence Keys & Schema Versioning
-- `imposter.settings.v1`
-- `imposter.customPacks.v1` (custom word packs + custom Undercover pairs)
-- `imposter.roster.v1` (saved player names/avatars for quick setup)
-- `imposter.session.v1` (active game session: mode, players, scores, history, active round object, `usedWordIds`)
-- All persisted stores use Zustand `version` + `migrate` so future schema changes never crash users with stale localStorage data.
-- **Quota safety:** Wrap `localStorage.setItem` in `try/catch`; if `QuotaExceededError` occurs, show a toast prompting JSON export of custom packs.
+**Space Sabotage action types (`SabotageAction`):** `ADVANCE_REVEAL`, `BEGIN_ACTION_PHASE`, `START_PRIVATE_TURN`, `CHOOSE_TASKS`, `CHOOSE_FAKE_TASK`, `TASK_COMPLETED`, `END_TURN_EARLY`, `FIX_SABOTAGE`, `ELIMINATE_TARGET { targetId }`, `TRIGGER_SABOTAGE { kind, nowMs? }`, `CALL_EMERGENCY_MEETING`, `START_DISCUSSION`, `START_VOTING`, `CAST_VOTE { voterId, targetId }`, `SUBMIT_VOTES { votes }`, `RESOLVE_VOTE_RESULT`, `CONTINUE_AFTER_EJECTION`, and `CHECK_TIMERS { nowMs }` (global reactor-expiry check handled before the `switch`, active in every phase except `'reveal'` and `'round-over'`).
+
+### 8.3 Persistence Keys & Schema Versioning (as-built)
+Exactly **three** Zustand `persist` keys exist in `localStorage` (all `version: 1`):
+
+| Key | Store | Persisted fields |
+|---|---|---|
+| `imposter.settings.v1` | `useSettingsStore` | `partialize` persists only `soundEnabled`, `hapticsEnabled`, `keepScreenAwake`, `reduceMotion`, `theme`, `holdSeconds`. `onRehydrateStorage` runs `applySettingsSideEffects` (syncs sound/haptics flags and `data-theme` / `.dark` / `.light` classes). |
+| `imposter.packs.v1` | `usePacksStore` | `customPacks`, `customPairs`, `disabledPackIds`, `disabledPairCategories` |
+| `imposter.session.v1` | `useSessionStore` | Persists the **whole store state minus functions** (default `persist` behavior, no `partialize`): `{ session, savedRoster }`. `session` (`SessionData`) holds `mode`, `players` (last round's `SessionPlayer[]` snapshot — during an active round the authoritative live player states are `session.round.players`), `scores`, `lastRoundPoints`, `completedRounds`, `startingCursor`, `usedWordKeys`, `usedPairIds`, `activePackIds` (pack IDs passed at `startSession`, informational), `pairDifficulty`, `round` (full `RoundState`), `history` (`RoundHistoryItem[]`), `scoredRoundIds`; `savedRoster` holds quick-setup names/avatars/colors (updated on `startSession`, `setSavedRoster`, and `nextRound`, so no separate `imposter.roster.v1` key). |
+
+- **Schema versioning & hydration:** All three use Zustand `version: 1` (no custom `migrate` functions yet since v1 is the initial schema; bump `version` and add `migrate` before changing persisted shapes). Zustand's default `createJSONStorage(() => localStorage)` catches JSON parse errors on read and falls back to initial state. `src/utils/storage.ts` additionally exports `safeReadJson` / `safeWriteJson` / `safeRemove` helpers wrapped in `try/catch` (returns fallback / `false` on storage failure).
+- **Quota safety (as-built):** `safeWriteJson` returns `false` on `QuotaExceededError` instead of throwing; Zustand `persist` handles `setItem` failures internally. There is **no toast UI** prompting JSON export on quota errors yet (custom packs are small text and export is available in Packs Manager).
+
+---
 
 ---
 
 ## 9. Built-in Content Plan
 
 ### 9.1 Secret Word Built-in Packs (8 packs, 60 words each = 480 words)
-1. **Food & Drinks** 🍕 (Pizza, Sushi, Pancakes, Chocolate, Coffee…)
-2. **Places & Travel** ✈️ (Beach, Airport, Library, Mars, Disneyland…)
-3. **Movies & TV** 🎬 (Titanic, Friends, Harry Potter, Squid Game…)
-4. **Animals** 🐙 (Penguin, Kangaroo, Octopus, Giraffe…)
-5. **Everyday Objects** 💡 (Umbrella, Toothbrush, Microwave, Mirror…)
-6. **Sports & Games** ⚽ (Basketball, Chess, Skateboarding, Monopoly…)
-7. **Music & Celebrities** 🎸 (Concert, Guitar, Beyoncé, Karaoke…)
-8. **Professions & Actions** 🚀 (Astronaut, Firefighter, Surgeon, Detective…)
+Exact names and icons from `src/data/packs/*.json` (`BUILT_IN_PACKS` order in `src/data/packs/index.ts` is food, places, movies, animals, objects, sports, music, professions):
+1. **Food & Drinks** 🍕 (`id: "food"`) — Pizza, Sushi, Pancakes, Chocolate, Coffee…
+2. **Places & Travel** ✈️ (`id: "places"`) — Beach, Airport, Library, Mars, Disneyland…
+3. **Movies & TV** 🎬 (`id: "movies"`) — Titanic, Friends, Harry Potter, Squid Game…
+4. **Animals** 🐙 (`id: "animals"`) — Penguin, Kangaroo, Octopus, Giraffe…
+5. **Everyday Objects** 💡 (`id: "objects"`) — Umbrella, Toothbrush, Microwave, Mirror…
+6. **Sports & Games** ⚽ (`id: "sports"`) — Basketball, Chess, Skateboarding, Monopoly…
+7. **Music & Pop Culture** 🎸 (`id: "music"`) — Concert, Guitar, Karaoke…
+8. **Professions & People** 🚀 (`id: "professions"`) — Astronaut, Firefighter, Surgeon, Detective…
 
-### 9.2 Undercover Word Pairs (~200 pairs)
+### 9.2 Undercover Word Pairs (**252 pairs as built**, `src/data/pairs/undercover-pairs.json`)
 Curated for *"similar enough to overlap in clues, different enough to catch"*:
-- **Easy:** Coffee / Tea, Beach / Pool, Dog / Cat (too different — avoid), instead **Dog / Wolf**, Pizza / Burger, Pen / Pencil, Summer / Spring.
+- **Easy:** Coffee / Tea, Beach / Pool, Dog / Wolf, Pizza / Burger, Pen / Pencil, Summer / Spring.
 - **Medium:** Popcorn / Chips, Guitar / Piano, Taxi / Bus, Horror Movie / Thriller Movie, Rain / Snow, Hotel / Hostel.
 - **Tricky:** Instagram / TikTok, Espresso / Americano, Hockey / Ice Skating, Luggage / Backpack, Novel / Comic Book.
-- Categories mirror Secret Word packs so pair-pack selection UI feels consistent.
+- Categories mirror Secret Word packs so pair-category toggles feel consistent. `getAllPacks`/`getActivePacks` (for word packs) and `getPairCategories(customPairs)`/`getAllPairs(customPairs)`/`getActivePairs(customPairs, disabledPairCategories)` (for pairs) are exported helper functions from **`src/store/usePacksStore.ts`** (components derive active packs/pairs by combining `usePacksStore` state (`customPacks`, `customPairs`, `disabledPackIds`, `disabledPairCategories`) with `BUILT_IN_PACKS` and these helpers); `getPairCategories` unions categories across `BUILT_IN_PAIRS` + `customPairs` (custom pairs have `category: 'Custom'`). Store actions: `togglePack`, `setPackActive`, `setAllBuiltInPacksActive`, `togglePairCategory`, `setAllPairCategoriesActive(categories, active)`, `addCustomPack`, `updateCustomPack`, `deleteCustomPack`, `addCustomPair`, `deleteCustomPair`, `importCustomData`.
 
-### 9.3 Validation Script (`scripts/validate-packs.mjs`)
-Runs in `npm run build` prebuild step:
-- Fails build if any pack is empty, has duplicate words (case-insensitive), or an Undercover pair has `civilianWord === undercoverWord` (normalized).
-- Warns if pair word overlap > 80% or contains exact substring that trivially leaks one word? (Only warn, don't fail.)
-- Asserts minimum counts for built-in packs (60 words per pack, 200 pairs total).
+### 9.3 Validation & Icon Scripts (as-built)
+**`scripts/validate-packs.mjs`** — zero dependencies; runs in `prebuild` (`npm run build` runs it automatically) and via `npm run validate`:
+- **Fails build (exit code 1)** if:
+  - Fewer than **8** pack JSON files in `src/data/packs/`, any pack missing non-empty `id`/`name`/`icon`/`accent`, or duplicate pack IDs.
+  - Any pack has `< 60` words, non-string/empty words, or duplicate words after normalization (`norm`: NFD accent strip + lowercase + non-alphanumeric → space). *(Note: duplicate check is per-pack.)*
+  - Fewer than **200** Undercover pairs, non-array pair JSON (accepts `Pair[]` or `{ pairs: Pair[] }`), any pair missing non-empty `id`/`category`/`civilianWord`/`undercoverWord`, invalid `difficulty` (must be `easy` | `medium` | `tricky`), duplicate pair IDs, normalized `civilianWord === undercoverWord`, or a duplicate **unordered word combination** (sorted `[cw, uw]` key so reversed duplicates also fail).
+- The optional substring-overlap warning was not added (only hard errors are checked). On success prints: `✅ Pack validation passed: 8 packs (480 unique words) and 252 undercover pairs.`
+
+**`scripts/generate-icons.mjs`** — zero-dependency Node script using `zlib` deflate + hand-rolled CRC32/PNG chunks to write real PNGs (`public/icons/icon-192.png`, `icon-512.png`, `apple-touch-icon.png`), alongside vector `icon.svg` and `public/favicon.svg`. Icons are already generated and committed on disk.
 
 ---
 
 ## 10. Edge Cases & Fairness
 
-| Edge Case | Handling |
+| Edge Case | As-Built Handling |
 |---|---|
-| **Too many imposters for player count** | Clamp selector max dynamically; show warning badge if imposters ≥ 1/3 of players; block start if imposters ≥ players − 2 (except explicit custom override confirmation). |
-| **Duplicate player names** | Players tracked by `id`, never by name. Allow duplicate names with a gentle warning or append avatar to labels (*"Alex 🦊"* vs *"Alex 🐼"*). |
-| **Duplicate or empty custom words** | Trim whitespace, collapse internal spaces, filter case-insensitive duplicates with inline feedback ("Skipped 3 duplicates"). Block saving packs with 0 valid words. |
-| **All words in selected packs already used** | Automatically reshuffle used pool with an info toast *"Word pool recycled — no more unused words!"* or prompt user to select more packs. |
-| **Page refresh mid-reveal or mid-vote** | Restore into neutral `PassShield` at current phase boundary (e.g., restore votes cast so far, resume from next voter; during reveal resume at `revealIndex` with shield covering word). |
-| **Timer backgrounded on phone (screen lock)** | Wall-clock target timestamp keeps timer accurate on unlock; optional Screen Wake Lock prevents screen from turning off during discussions/timers (user-toggleable, gracefully no-ops if unsupported). |
-| **Fuzzy word guess disputes** | Exact normalized match = automatic win; near miss (Levenshtein distance 1, or missing plural 's') shows *"Accept as correct?"* buttons to the group with the real word revealed beside it. |
-| **Secret Ballot with tie** | Run a **revote restricted to tied candidates** (and Skip). If still tied after 1 revote → default *No Elimination* (configurable). |
-| **All remaining players skip vote in Space Sabotage while Reactor active** | Meeting ends, Reactor countdown continues running — voting to Skip does not pause a Meltdown! Win check runs immediately. |
-| **Space Sabotage: Imposter tries to eliminate last crewmate or partner** | Target picker only lists living non-self valid targets; fellow imposters excluded. Win condition checked immediately after action resolves (so parity victory triggers right away, ending private turns cleanly). |
-| **Space Sabotage: Task bar reaches 100% mid-action-phase** | Task bar victory triggers immediately when the mini-game completes (Crewmates win on the spot — exciting clutch moment!). |
-| **Guest player joins/leaves mid-session** | Allow adding/removing players **between rounds** only (on Setup / Results → Edit Players). Removed players keep historical score record in Round History but are excluded from Next Round. |
-| **Reduced motion / Photosensitivity** | Respect `prefers-reduced-motion` media query + explicit Settings toggle to disable flashing/glow pulsing and confetti. |
-| **Sound restrictions on iOS Safari** | Initialize/resume `AudioContext` inside first user tap gesture (Play / Hold button press). |
+| **Too many imposters for player count** | `Stepper` max is `getMaxImposters(mode, playerCount)` and `effectiveImposterCount = clampImposterCount(...)` clamps the value both in UI state and inside `create*Round`. Hard guardrails: SW max 1 at 3–4 players, 2 at 5–6, 3 at 7+; UC/SS max 1 below 5 (UC) / 7 (SS) and max 2 above. There is no separate "imposters ≥ 1/3" warning badge or custom override. |
+| **Duplicate player names** | Players are tracked by `id` everywhere (votes, `turnOrder`, `scores`, `partnerIds`, `usedWordKeys` no relation). `PlayerRosterEditor` allows duplicate names without a warning (only requires non-empty trimmed name), and most UI lists render `avatar` + `name` together to disambiguate. `cleanRoster` trims names and drops blank entries; IDs are unique per `createRosterPlayer` call. |
+| **Duplicate or empty custom words** | `sanitizeWords` splits on newlines/commas/semicolons, trims, collapses internal whitespace, drops empties, and dedupes by `normalizeWord` (accent + case insensitive). Save/Import is blocked (with error message / `{ ok: false, error }`) if the pack name is blank or sanitized `words` is empty. Custom pairs with identical normalized `civilianWord`/`undercoverWord` or duplicate normalized pair combos in custom pairs are rejected. There is no "Skipped N duplicates" counter string — words are silently deduped during sanitization and rejected on save if nothing valid remains. |
+| **All words in selected packs already used** | `pickNextWord` / `pickNextPair` automatically fall back to the full eligible pool and return `recycled: true` (caller in `useSessionStore` appends the picked key/id to `usedWordKeys`/`usedPairIds`). If the selected pool is completely empty (0 words / 0 matching pairs), `pickNextWord`/`pickNextPair` throws and `startSession`/`nextRound` catches it, returning `{ ok: false, error }` displayed in `SetupView`'s `role="alert"` box (and Start is disabled/pre-validated in Setup). No recycle toast is shown. |
+| **Page refresh mid-reveal or mid-vote** | Reload boots `App.tsx` to `HomeView` (neutral Resume card — never a revealed secret). Tapping **Resume Game** mounts the current `round.phase` from `localStorage`. In `'reveal'`, `RevealView` renders `HoldToRevealCard` at `round.revealIndex` locked (`unlocked` is local component state, initialized `false`). In `'voting'` secret ballot, `BallotScreen` renders the pass shield for `votingVoterIds[currentVoterIndex]`; already-cast `votes` remain in state and are never displayed on pass shields. In Space Sabotage `'action-turn'` / `'minigame'`, `SabotagePlayView` restores that private turn (if `'minigame'` was persisted mid-mini-game, `MiniGameHost` remounts at task start for `currentActorId`). |
+| **Timer backgrounded on phone (screen lock)** | `useWallClockTimer` computes remaining ms from an absolute `endAtRef` timestamp (`Date.now()` delta), so background throttling never drifts. `useWakeLock(keepScreenAwake && (screen.name === 'play' || session !== null))` in `App.tsx` requests `navigator.wakeLock.request('screen')` when enabled and re-requests on `visibilitychange` back to `'visible'`; silently no-ops when unsupported/denied. Note: because condition includes `session !== null`, wake lock is also requested on Home while a saved session exists (not only during active play). |
+| **Fuzzy word guess disputes** | `evaluateGuess` returns `'exact'` → auto-submit `isCorrect: true`. `'close'` (plural `s`/`es` difference, or Levenshtein distance `≤ 1` when target length `≤ 8`, `≤ 2` when target length `> 8`) opens a game-master confirmation panel showing the real secret word next to the typed guess with Count it / Don't count it / Back options. `'wrong'` submits `isCorrect: false` directly (no confirmation). |
+| **Secret Ballot with tie** | `tieRule: 'revote'` (default): `resolveVote` returns `{ type: 'revote', candidateIds }` on first ballot only (`!isRevote`); `startVotingRound(state, true, candidateIds)` runs 1 revote restricted to tied candidates (`isTargetAllowed` also allows `'skip'` on revote). Second tie, or `tieRule: 'none'`, returns `{ type: 'none', reason: 'tie' }` → no elimination, next clue/describe round (or next action phase in SS). |
+| **All remaining players skip vote in Space Sabotage while Reactor active** | Reactor `endsAt` is an absolute wall-clock timestamp and `CHECK_TIMERS { nowMs }` runs before the reducer `switch` in every phase except `'reveal'` and `'round-over'`, so voting to Skip (or skipping straight through `report`/`discussion`) never pauses or clears a Meltdown. Next expiry tick wins for Imposters (`reactor-meltdown`). Lights Out and Comms Scramble **are** cleared on `RESOLVE_VOTE_RESULT`. |
+| **Space Sabotage: Imposter tries to eliminate last crewmate or partner** | `ELIMINATE_TARGET` rejects non-`'action-turn'` phases, non-imposter actors, dead actors, targets not found or `!isAlive`, `target.role === 'imposter'` (all imposters blocked, even without partner knowledge), and `killUsedThisPhase` (or kill cooldown). UI picker likewise only lists living crewmates. Win parity check runs immediately after the kill (`imposter-parity` → `round-over`, interrupting remaining action turns cleanly). |
+| **Space Sabotage: Task bar reaches 100% mid-action-phase** | `TASK_COMPLETED` increments `taskProgressUnits` (clamped to `totalTaskGoal`) and immediately returns `crewmatesWin(state, 'task-bar-complete', ...)` before `endActorTurn`, so a crew task victory interrupts the phase immediately. |
+| **Guest player joins/leaves mid-session** | Roster editing is only exposed on `SetupView` (new session) and `ResultsView` → **Edit Players** (between rounds, calls `nextRound` with `rosterOverride` and checks `roster.length >= minPlayersForMode`). Removed players' past `scores[id]` entries and `history` items remain in `SessionData`, **but both `ScoreboardPanel` and `PodiumView` build their standings lists by mapping over current `session.players`** — so removed players do not appear on the live scoreboard or final podium standings (their per-round points still appear in `ResultsView` round history). |
+| **Reduced motion / Photosensitivity** | CSS `@media (prefers-reduced-motion: reduce)` collapses animation/transition durations globally. Settings → **Reduce Motion** passes `reduceMotion` to `fireCelebration(reduceMotion)` so confetti never fires when enabled. (No strobe/flashing effects are used in mini-games or UI.) |
+| **Sound restrictions on iOS Safari** | `src/utils/sound.ts` lazily creates `AudioContext` on first `playSound` call (triggered from user interactions such as button taps / Hold complete) and calls `ctx.resume()` when `ctx.state === 'suspended'`. |
 
 ---
 
 ## 11. Implementation Phases & Milestones
 
-Each phase ends in a runnable, testable app state. Estimated scope is sequential solo/small-team order; phases 3 and 4 can be parallelized once Phase 2 lands.
+Each phase ends in a runnable, testable app state. **Current overall status:** Phases 1–5 code-complete and typechecking/building cleanly; Phase 6 code-complete except `README.md` (manual device QA also outstanding); Phase 7 **in progress** (Vitest + RTL harness configured, initial unit test files written, reducer/scoring/store/RTL suites still being added — Playwright deliberately dropped in favor of RTL integration tests).
 
-### Phase 1 — Scaffold, Theme, Mode Catalog & Descriptions
-**Tasks**
-- Initialize Vite + React + TypeScript project in `/Users/srihari_s/projects/imposter`.
-- Install & configure Tailwind CSS, `lucide-react`, `motion`, `canvas-confetti`, `zustand`, `vite-plugin-pwa`, Vitest, Playwright.
-- Create `src/index.css` neon design tokens (dark/light support), fonts via `@fontsource` (Fredoka / Space Grotesk / Inter).
-- Build `src/data/modesContent.ts` with exact taglines, card descriptions, full rules steps, example rounds, and scoring tables from §2.
-- Build `HomeView` with 3 `ModeCard`s, `RulesModal` ("How to Play"), and placeholder Setup navigation.
-- Build base UI primitives: `Button`, `Card`, `Modal`, `Badge`, `Toggle`, `SegmentedControl`, `Stepper`, `Sheet`.
+### Phase 1 — Scaffold, Theme, Mode Catalog & Descriptions — ✅ Code Complete
+- Initialized Vite 6 + React 18.3 + TypeScript 5.7 project in `/Users/srihari_s/projects/imposter`.
+- Installed & configured Tailwind CSS v4 (`@tailwindcss/vite`), `lucide-react`, `canvas-confetti`, `zustand`, `vite-plugin-pwa`, Vitest + Testing Library. (`framer-motion` installed but unused; Playwright not installed.)
+- Created `src/index.css` neon tokens (dark default + `html[data-theme='light']`), local `@fontsource` fonts (Fredoka, Space Grotesk, Inter).
+- Built `src/data/modesContent.ts` (`MODES_CONTENT`, `MODE_LIST`) with taglines, descriptions, rules steps, example rounds, win conditions, scoring tables, and tips.
+- Built `HomeView` with 3 `ModeCard`s + `RulesModal` + Resume/Scoreboard card. Base UI primitives in `src/components/ui.tsx` (`Button`, `Card`, `Modal`, `Badge`, `Toggle`, `SegmentedControl`, `Stepper`, `FieldLabel` — `Modal` serves sheet/dialog use, no separate `Sheet`).
 
-**Deliverable / Done when:** App runs on `npm run dev`, shows all 3 mode cards with descriptions, opens complete How to Play modals, and looks great at 375px and 1280px widths.
+### Phase 2 — Shared Foundation (Storage, Packs, Roster, Timer, Privacy) — ✅ Code Complete
+- Zustand v5 `persist` stores (`version: 1`): `useSettingsStore` (`imposter.settings.v1`), `usePacksStore` (`imposter.packs.v1`), `useSessionStore` (`imposter.session.v1`, embeds `savedRoster`).
+- 8 built-in packs (480 words) + 252 pairs + `scripts/validate-packs.mjs` (prebuild + `npm run validate`).
+- `PacksManagerView` with custom pack CRUD modal, custom pair creation/deletion, built-in pack & pair-category toggles, atomic JSON import + Blob download / preview / copy export.
+- `PlayerRosterEditor` with 16 emojis, 8 neon colors, inline rename, min/max player validation (`minPlayersForMode` / `maxPlayersForMode`).
+- `useWallClockTimer` + `TimerRing` (+30s, pause, reset, final-10s tick, time-up sound/vibrate), `HoldButton` + `HoldToRevealCard` (neutral pass shield branch built in) + `usePrivacyGuard`, `TurnOrderTracker`, `BallotScreen` (Secret/Open) + `VoteResultPanel`, pure `voting.ts` + `ballot.ts`, `sound.ts`, `haptics.ts`, `useWakeLock`, `wordMatch.ts`.
+- Zero-dep Node server `server/index.mjs` (`npm start`, port 4173, LAN URLs printed).
 
----
+### Phase 3 — Mode 1: Secret Word Imposter (Full Loop) — ✅ Code Complete (tests expanding)
+- `src/engine/secretWord/reducer.ts`: `makeRng(seed)` shuffle, `getMaxImposters`/`clampImposterCount` (1–3), 3 hint levels, `impostersKnowEachOther`, clue order + per-clue-round rotation + session `startingCursor` rotation, discussion timer, secret/open voting, revote, multi-imposter continuation, parity check, `wrongVoteRule`, blind vs named final guess, exact outcome reason codes.
+- Views: `SetupView`, `RevealView`, `SecretWordPlayView` (embeds `BallotScreen`, `VoteResultPanel`, and `FinalGuessPanel` — voting and final-guess views are shared components rather than separate `VoteView.tsx`/`FinalGuessView.tsx` files), `ResultsView`.
+- Multi-round: `nextRound` keeps scores, increments `startingCursor`, tracks `usedWordKeys` with auto-recycle, preserves round `config`.
+- Unit tests for all transitions/scoring branches are part of the in-progress Phase 7 expansion.
 
-### Phase 2 — Shared Foundation (Storage, Packs, Roster, Timer, Privacy)
-**Tasks**
-- Zustand stores: `useSettingsStore`, `usePacksStore`, `useSessionStore` with versioned `localStorage` persistence.
-- Built-in word packs (`src/data/packs/*.json`, 480+ words) and Undercover pairs (`src/data/pairs/undercover-pairs.json`, 200+ pairs) + `scripts/validate-packs.mjs` wired to `prebuild` and `npm run validate`.
-- `PacksManagerView`: browse built-in packs, create/edit/delete custom word packs & custom pairs, toggle active packs, Import/Export JSON with validation.
-- `PlayerRosterEditor` with emoji avatars, persistent saved names, min/max player validation.
-- Core hooks & components:
-  - `useWallClockTimer` + `TimerRing` (start/pause/+time/reset, final-10s tick, sound + vibrate).
-  - `HoldToRevealCard` + `PassShield` + `usePrivacyGuard` (`visibilitychange`/`blur` auto-hide).
-  - `TurnOrderTracker`, `BallotScreen` (Secret Ballot & Open Vote, ties/revote support), pure `voting.ts`.
-  - `sound.ts` (Web Audio API synth effects), `haptics.ts`, `useWakeLock`, `wordMatch.ts` (Levenshtein + normalization).
-- Node static server `server/index.mjs` and `npm start` script serving `dist/` on LAN.
+### Phase 4 — Mode 2: Undercover (Full Loop) — ✅ Code Complete (tests expanding)
+- `src/engine/undercover/reducer.ts`: pair pick via `pickNextPair` (`filterPairs` + `usedPairIds` no-repeat/recycle), word-only reveal (`assignedWord` never labeled civilian/undercover), description order & rotation, `elimination-reveal` (word reveal), `lastGuessEnabled` (`last-guess` with `SUBMIT_LAST_GUESS`), parity win (`ucCount >= civCount`, fixed — no configurable numeric parity slider), scoring.
+- `SetupView` Undercover config: active pair categories, difficulty filter, last-guess toggle, timer/vote settings (no parity count field).
+- `UndercoverPlayView` reusing `BallotScreen`, `VoteResultPanel`, `FinalGuessPanel`, `ResultsView`.
+- Unit tests for caught wrong/right, parity, 2-UC continuation are part of the in-progress Phase 7 expansion.
 
-**Deliverable / Done when:** Custom packs survive reload and export/import cleanly; timer is accurate even if tab is backgrounded; pass shields and hold-to-reveal work without flashing content.
+### Phase 5 — Mode 3: Space Sabotage — ✅ Code Complete (tests expanding)
+- 5 mini-games (`WireConnect`, `PatternSequence`, `HoldAndRelease`, `QuickSort`, `SymbolMatch`) + `MiniGameHost` (deterministic pick per task index + actor length, 45s full-credit auto-complete — no half-credit penalty).
+- `src/engine/sabotage/reducer.ts` (all logic co-located; **no separate `tasks.ts`**):
+  - Reveal (role + optional partner names), `actionQueue` private turns behind `action-shield` + `usePrivacyGuard`.
+  - Crewmate: Do Tasks (`tasksPerTurn` mini-games), Fix Sabotage (clears crisis, consumes whole turn), Call Emergency Meeting (crewmate-only, once per player per game via `emergencyUsed` — more specific than draft: not "once per player per game for everyone", only crewmates can call it).
+  - Imposter: Fake Task (0 units), Eliminate (max 1/phase shared `killUsedThisPhase`, `killCooldownPhases` default 0, all imposter targets always blocked), Sabotage (3 kinds, `sabotageCooldownPhases` default 1).
+  - Report ("Body Reported!" vs no bodies; ghosts marked via `isAlive: false` + `eliminatedRound`; ghosts excluded from `actionQueue` and `votingVoterIds`).
+  - Discussion (`discussionSeconds` default 120s, halved under Lights Out), Voting (plurality/majority, skip, revote/none, secret/open), Ejection (`confirmEjects` default OFF).
+  - Win checks: `all-imposters-ejected`, `task-bar-complete` (immediate), `imposter-parity` (immediate after kill + on `CONTINUE_AFTER_EJECTION`), `reactor-meltdown` (`CHECK_TIMERS` across phases).
+  - Scoring: crew +2 (+1 personal `tasksCompleted >= 2`, ghosts included); imposters +3 (+1 if task ratio < 0.5).
+- `SabotagePlayView` renders all phases + `TaskBar` (Comms Scramble scrambling support) + private turn shields. Unit tests for all SS rules are part of the in-progress Phase 7 expansion.
 
----
+### Phase 6 — Multi-Round Scoring Polish, PWA & Offline — 🟡 Code Complete (README pending; offline device QA pending)
+- `ScoreboardPanel` (totals + `lastRoundPoints` deltas + `completedRounds`), `ResultsView` round history log + `Edit Players` modal, `PodiumView` with top-3 layout, `fireCelebration(reduceMotion)` confetti, **Play Again** (→ `SetupView` for fresh session/reset scores) and **Back to Home** (`clearSession`).
+- `vite-plugin-pwa`: manifest (`Imposter Party` / `Imposter`, `standalone`, `#0B0E1A`, `portrait`), real generated PNG icons (192, 512, apple-touch) + SVG, Workbox precache including `woff2` fonts, `registerType: 'autoUpdate'` with `registerSW({ immediate: true })` loaded dynamically only in `import.meta.env.PROD` (silent auto-update, no update toast banner).
+- `SettingsView` as-built: Sound FX toggle (no volume slider), Haptics toggle, Keep Screen Awake toggle, Reduce Motion toggle, Theme segmented control (Dark/Light), Hold-to-Reveal duration (Quick 0.4s / Standard 0.7s / Extra Safe 1s). Data section: **Clear Saved Game Session**, **Delete All Custom Packs & Pairs**, **Reset Settings to Default** (each with inline confirmation notice where applicable — note: `clearSession` and delete-all buttons execute immediately on click and show a status notice rather than a confirm dialog). No default timer durations or scoring-weight editors in Settings (timers are per-game in Setup; scoring weights are fixed in `scoring.ts`). Export/Import of custom data lives in `PacksManagerView`, not Settings.
+- Resume banner on Home (`Resume Game` / `View Results` + `Discard` with `window.confirm`).
+- `README.md`: **still to be written**.
 
-### Phase 3 — Mode 1: Secret Word Imposter (Full Loop)
-**Tasks**
-- `src/engine/secretWord/reducer.ts`: role assignment with `crypto`-based shuffle, imposter count & hint settings, clue order & rotation, discussion phase, vote/revote, civilian-elimination loop for multi-imposter games, wrong-vote rule handling, final guess phase, outcome & scoring calculation.
-- Views: `SetupView` (secret-word config), `RevealView`, `SecretWordPlayView` (clue tracker + timer), `VoteView`, `FinalGuessView` (with fuzzy-match confirmation), `ResultsView` (winner reveal, roles & word reveal, round score breakdown, Next Round / Podium / Home).
-- Multi-round integration: Next Round keeps scores, rotates starting player, excludes previously used words, supports 1–3 imposters and *Imposters know each other* toggle.
-- Unit tests for all transitions, scoring branches, multi-imposter loops, and final guess logic.
-
-**Deliverable / Done when:** A 3-player and an 8-player (3 imposters) game can be played end-to-end across multiple rounds with accurate scores.
-
----
-
-### Phase 4 — Mode 2: Undercover (Full Loop)
-**Tasks**
-- `src/engine/undercover/reducer.ts`: pair selection from active packs/difficulty (respecting used-pair history), private word-only reveal (no civilian/undercover label shown), description order tracker, elimination rounds with word reveal, last-guess chance on Undercover elimination, multi-undercover continuation, parity/survival win check, scoring.
-- Undercover configuration in `SetupView` (pair packs, difficulty filter, last-guess toggle, parity count).
-- `UndercoverPlayView` (description tracker + timer + eliminate flow) reusing `BallotScreen` and `ResultsView`.
-- Unit tests covering: Undercover caught & guesses wrong, caught & guesses right, survives to parity, 2 Undercovers where one is eliminated and game continues.
-
-**Deliverable / Done when:** Full Undercover matches play cleanly with 4–16 players and score across rounds.
-
----
-
-### Phase 5 — Mode 3: Space Sabotage (Among Us-Style Turn-Based)
-**Tasks**
-- Build the 5 task mini-games + `MiniGameHost` wrapper (consistent completion callback, 45s anti-stuck safety net, elapsed time tracking).
-- `src/engine/sabotage/reducer.ts` & `tasks.ts`:
-  - Role reveal (Crewmate task list + Imposter partner info).
-  - `actionQueue` private turns with `PassShield` before every player turn (`action-shield` phase).
-  - Crewmate actions: Do Task(s) (plays 2 mini-games, adds task units), Fix Sabotage (spend turn resolving Reactor Meltdown / Lights Out / Comms Scramble).
-  - Imposter actions: Fake Task (mini-game with no crew progress), Eliminate (1 per phase shared cap, valid target filtering), Sabotage (choose from 3 crisis types with cooldown of 1 phase between sabotages).
-  - Report phase (Body Reported vs Emergency Meeting; converts eliminated players to Ghosts; skips ghosts in action & vote queues).
-  - Discussion timer, Voting, Ejection (Confirm Ejects toggle, Skip vote, tie rule).
-  - Win checks after every relevant action: all imposters ejected → Crew win; task bar 100% → Crew win; imposter parity → Imposter win; Reactor Meltdown timer expiry → Imposter win.
-  - Scoring including task-completion bonuses.
-- `SabotagePlayView` rendering each phase, Crew Task Bar header (hidden/scrambled appropriately under Comms Scramble or non-imposter view rules — note: in pass-and-play shared display, keep a public "Ship Status" screen during meeting/discussion showing Task Bar % and living player icons, and keep task bar hidden during private imposter turns only if desired).
-- Unit tests for every win condition, kill cap, reactor countdown resolution/expiry, ghost voting exclusion, parity checks, and task bar math.
-
-**Deliverable / Done when:** 5-player and 8-player (2 Imposters) matches can be played end-to-end with all win conditions reachable and tested.
-
----
-
-### Phase 6 — Multi-Round Scoring Polish, PWA & Offline
-**Tasks**
-- Session `ScoreboardPanel` (live totals + last-round deltas), Round History log view, `PodiumView` with top-3 confetti & *Play Again (Reset Scores)* / *New Players*.
-- `vite-plugin-pwa` config: manifest (name *Imposter Party*, standalone display, dark theme color `#0B0E1A`), generated SVG-based app icons (192px, 512px, maskable, Apple touch icon), Workbox precache of all static assets and fonts, clean auto-update prompt.
-- `SettingsView`: Sound FX toggle & volume, Haptics toggle, Keep Screen Awake toggle, Reduce Motion toggle, Theme (Dark default / Light), Default timer durations, Default scoring weights, Clear saved data (with confirmation), Export/Import all custom data backup.
-- Resume-in-progress banner & neutral resume shield flow.
-- `README.md` with run/build/PWA/install instructions.
-
-**Deliverable / Done when:** App installs to home screen on iOS/Android/desktop, reloads offline in airplane mode with all 3 modes playable, and keeps scores/settings across sessions.
-
----
-
-### Phase 7 — Full Testing, QA & Release Hardening
-**Tasks**
-- Achieve strong unit coverage on `src/engine/**` (`vitest run --coverage` target ≥ 90% lines on engine).
-- React Testing Library tests for `HoldToRevealCard` (privacy hide on blur/visibilitychange), `BallotScreen` (secret ballot hiding prior votes), `PacksManagerView` (import validation errors).
-- Playwright E2E tests:
-  - Complete Secret Word round through final guess (correct & incorrect).
-  - Complete Undercover match through elimination last-guess.
-  - Complete Space Sabotage match (scripted deterministic seed or test hook for role assignment so E2E is deterministic — e.g., `?seed=e2e` test-only query param handled in `rng.ts`).
-  - Refresh mid-game → Resume flow preserves votes & scores.
-- Manual QA pass on real phones (iOS Safari & Android Chrome): touch targets, `100dvh` layout, screen wake lock, audio unlock, safe-area insets (`env(safe-area-inset-bottom)`), PWA installation.
-- Run `npm run build`, `npm run validate`, and verify `npm start` serves production build on local network.
-
-**Deliverable / Done when:** All unit, component, and E2E suites pass; zero TypeScript errors (`tsc --noEmit`); production build verified offline.
+### Phase 7 — Full Testing, QA & Release Hardening — 🔵 In Progress
+- Vitest configured (`environment: 'jsdom'`, `globals: true`, `css: false`, `setupFiles: ['./src/test/setup.ts']`, coverage provider `v8` scoped to `src/engine/**/*.ts` excluding `types.ts` and tests). `src/test/setup.ts` provides jest-dom matchers, auto `cleanup`, `localStorage.clear()`, store resets, `canvas-confetti` / `AudioContext` / `matchMedia` / `navigator.vibrate` / `window.confirm` mocks, and a `PointerEvent` polyfill.
+- Written so far: `src/test/unit/rng.test.ts`, `wordMatch.test.ts`, `voting.test.ts`, `roster.test.ts`.
+- Remaining test plan (target ≥90% lines on `src/engine/**` via `npm run test:coverage`):
+  - Unit: `scoring.test.ts`, `secretWord.test.ts`, `undercover.test.ts`, `sabotage.test.ts`, `ballot.test.ts`, `packsPairs.test.ts` (`pickNextWord`/`pickNextPair` no-repeat + recycle + `filterPairs`), store tests (`usePacksStore` CRUD/atomic import errors/persistence, `useSessionStore` start/dispatch/idempotent scoring/nextRound/votingMode, `useSettingsStore`).
+  - React Testing Library (replacing Playwright E2E — no Playwright installed, no `?seed=` URL parser): `HomeView` + `RulesModal` for all 3 modes; full SW, UC, SS pass-and-play flows through to `ResultsView` and `PodiumView` (using deterministic `seed` prop on `SetupView` / `startSession` or store-seeded sessions for role certainty); `PacksManagerView` CRUD + import validation error + export; `HoldToRevealCard` privacy on `blur`/`visibilitychange` and secret not in DOM while locked; `BallotScreen` prior-vote privacy & Skip/revote UI; `useWallClockTimer` with `vi.useFakeTimers()`; refresh → Resume neutral-card flow.
+- Manual QA on real phones (iOS Safari & Android Chrome — offline airplane mode, touch hold, wake lock, safe-area insets, PWA install): **not yet performed** (code is in place: `100dvh`, `env(safe-area-inset-bottom)` utilities, local fonts, Workbox precache).
+- Verified commands: `npm run validate`, `npm run typecheck`, `npm run build` (all passing; `dist/` generated). `npm start` static server available.
 
 ---
 
 ## 12. Testing & Acceptance Criteria
 
+> Legend below reflects **current verification status** as of this update: `[x]` = implemented in code (and `validate`/`typecheck`/`build` pass); automated test checkboxes are updated as Phase 7 suites land and pass. Manual device-only items are explicitly marked *(manual QA pending)*.
+
 ### 12.1 Global Acceptance Criteria
-- [ ] All 3 modes are selectable from Home and each displays its **short description** on its card and a **full "How to Play" description** in a modal.
-- [ ] App runs 100% offline after initial load (airplane mode test passes).
-- [ ] Custom word packs and custom Undercover pairs can be created, edited, deleted, imported/exported, and used in real games.
-- [ ] Multi-round scores persist across rounds and accumulate correctly; session podium shows correct ranking and handles score ties.
-- [ ] Imposter count (1–3 where allowed) and Imposter hints (None / Category / Category + First Letter) work as configured.
-- [ ] Timers are wall-clock accurate, pausable, extendable, and trigger sound/haptic alerts.
-- [ ] Both Secret Ballot (pass-and-play) and Open Vote work, handle Skip and ties, and never expose a voter's choice on the next voter's screen.
-- [ ] Switching apps, locking the phone, or refreshing during a reveal never exposes another player's secret role/word.
+- [x] All 3 modes are selectable from Home (`ModeCard` **Play**) and each displays its **short description** on its card and a **full "How to Play" description** in `RulesModal` (rules steps, example round, scoring table, tips).
+- [ ] App runs 100% offline after initial load (PWA Workbox precaches JS/CSS/HTML/fonts/icons; airplane-mode check on a real device is **manual QA pending**; `npm run build` producing `sw.js` verified).
+- [x] Custom word packs and custom Undercover pairs can be created, edited (word packs), deleted, imported/exported (JSON text / file download), and selected for real games. *(Pair editing after creation is delete-and-recreate rather than an edit form.)*
+- [x] Multi-round scores persist across rounds and accumulate idempotently (`scoredRoundIds`); `PodiumView` ranks by points desc (tie-broken alphabetically by name via `localeCompare`).
+- [x] Imposter count (1–3 where allowed by `getMaxImposters`) and Imposter hints (`none` / `category` / `category-first-letter`) work as configured.
+- [x] Timers are wall-clock accurate (`useWallClockTimer` end-timestamp math), pausable, extendable (`+30s`), and trigger sound/vibration alerts (when enabled in Settings).
+- [x] Both Secret Ballot and Open Vote work, handle Skip (`'skip'` candidate) and ties (`revote` once or `none`), and never render prior voters' choices on subsequent pass shields.
+- [x] Switching apps / window blur during a reveal (`usePrivacyGuard`) immediately hides secret content, and refreshing boots to Home's neutral Resume card rather than a secret screen. *(Physical phone screen-lock test is manual QA pending.)*
 
 ### 12.2 Mode-Specific Acceptance Criteria
-- **Secret Word:** Wrong civilian vote behavior matches configured rule; caught imposter gets exactly one final guess with fuzzy typo protection; 2–3 imposters require catching all imposters (or imposter survival rules) per configured rules and display clear win banners.
-- **Undercover:** Players see only their word (not role label); eliminated player's word is revealed; Undercover last-guess toggle controls whether a caught Undercover can steal the win; parity win triggers at configured remaining-player threshold.
-- **Space Sabotage:** Every living non-ghost player gets exactly one private action turn per Action Phase behind a pass shield; max 1 kill per Action Phase enforced; Crew Task Bar only increases from real Crew tasks; Reactor Meltdown countdown continues through Skip votes and can end the game; Ghosts cannot vote or take action turns; parity, task-bar, and ejection win conditions all verified by unit tests.
+- [x] **Secret Word:** Wrong civilian vote behavior matches `wrongVoteRule` (`final-guess` blind guess vs `imposter-wins` immediate `wrong-vote-imposter-wins`); caught imposters get a final guess with `evaluateGuess` fuzzy typo confirmation; 2–3 imposters require catching all imposters subject to parity (`imposters-majority`); results show clear winner banner + reason.
+- [x] **Undercover:** Players see only their `assignedWord` (never a role label); eliminated player's word is always revealed on `elimination-reveal` (`eliminated?.assignedWord`, `confirmEjects` is not part of Undercover and its Setup toggle is hidden); `lastGuessEnabled` controls the `last-guess` steal chance; parity win triggers at `ucCount >= civCount` (fixed threshold, not configurable).
+- [x] **Space Sabotage:** Every living non-ghost player gets a private action turn per Action Phase behind `action-shield`; max 1 kill per Action Phase (`killUsedThisPhase`); Crew Task Bar only increases from real crew `TASK_COMPLETED` (fake tasks give 0); Reactor Meltdown wall-clock countdown continues through Skip votes and meetings (`CHECK_TIMERS`); Ghosts cannot vote (`votingVoterIds` alive-only) or take action turns (`actionQueue` alive-only); parity, task-bar, ejection, and reactor win conditions implemented in pure reducer (unit tests in Phase 7 expansion).
 
 ---
 
@@ -728,26 +790,127 @@ Deliberately **excluded from v1 scope** to keep pass-and-play polished, but arch
 
 ---
 
-## 14. Default Settings Reference
+## 14. Default Settings Reference (as-built defaults)
 
-Sensible defaults so the game is fun immediately ("Quick Play" preset) while every knob remains adjustable in Setup:
+Sensible defaults so the game is fun immediately while knobs are adjustable in Setup (mode config) or Settings (app preferences). Sources: `DEFAULT_SECRET_WORD_CONFIG`, `DEFAULT_UNDERCOVER_CONFIG`, `DEFAULT_SABOTAGE_CONFIG`, `DEFAULT_SETTINGS` (`src/store/useSettingsStore.ts`), and `SetupView` initial state.
 
-| Setting | Default Value |
+| Setting | Default Value (as-built) |
 |---|---|
-| Players suggested minimum | Secret Word: **3**, Undercover: **4**, Space Sabotage: **4** (UI recommends 5+ with a tip) |
-| Imposter count default | Secret Word: **1** (supports 1–3), Undercover: **1** (supports 1–2), Space Sabotage: **1** (2 enabled at ≥7 players, overridable) |
-| Imposter Hint (Secret Word) | **Category Name** (options: None, Category, Category + First Letter) |
-| Imposters Know Each Other | Secret Word: **OFF** (default) · Space Sabotage: **ON** |
-| Discussion Timer | Secret Word: **90s** · Undercover: **90s** · Space Sabotage: **120s** (presets 45/60/90/120/off + custom) |
-| Clue Turn Timer | **OFF** (optional per-player timer, default 20s when enabled) |
-| Voting Mode | **Secret Ballot** (Switch to Open Vote available in Setup and in-game overflow menu) |
-| Vote Rule | **Plurality among living players; ties → Revote tied (max 1 revote) → No Elimination**; Skip competes like a candidate |
-| Confirm Ejects (reveal role on elimination) | Secret Word: **ON** (after vote resolves, before final guess) · Undercover: **Shows eliminated word only** (never reveals who was Undercover until win) · Space Sabotage: **OFF** (toggle ON for family/friendly mode) |
-| Secret Word Wrong Vote Rule (1 imposter) | **Imposter gets Final Guess** (hardcore alternative: *Imposter Wins Immediately* toggle) |
-| Undercover Last Guess | **ON** (1 guess at Civilian Word when eliminated) |
-| Undercover Parity Threshold | Undercover survives when **≤ 2 players remain** for 1 Undercover (configurable 2–4) |
-| Space Sabotage Tasks per Crewmate Turn | **2 mini-games** per action turn (Task Bar goal fixed at round start = `startingCrewCount × 6` units, e.g., 4 crew = 24 units. Crew reaches it in ~3 phases if unopposed, but kills & imposter fake tasks slow it down — creating real pressure to find the Imposters before parity) |
-| Space Sabotage Kill Limit | **Max 1 elimination per Action Phase** (shared across imposters) |
-| Space Sabotage Sabotage Cooldown | **1 Action Phase** cooldown after triggering a sabotage |
-| Sound FX / Haptics / Keep Screen Awake | **ON** (Wake Lock requests silently and only while game is in foreground) |
-| Theme | **Dark Playful Party Neon** (Light mode available in Settings) |
+| Players min / max (`minPlayersForMode` / `maxPlayersForMode`) | Secret Word: **3–16** · Undercover: **4–16** · Space Sabotage: **4–12** |
+| Imposter count default & max (`getMaxImposters`) | Secret Word: **1** (max `max(1, min(3, floor((n-1)/2)))` → up to 3 at 7+ players) · Undercover: **1** (max 2 at ≥5 players) · Space Sabotage: **1** (max 2 at ≥7 players, hard cap — not overridable) |
+| Imposter Hint (`hintLevel`, Secret Word) | **`'category'`** (options: `none`, `category`, `category-first-letter`) |
+| Imposters Know Each Other (`impostersKnowEachOther`) | Secret Word: **OFF** · Space Sabotage: **ON** · Undercover: toggle exists in Setup (defaults OFF) but Undercover never shows partner names (UI explicitly notes words only). |
+| Discussion Timer (`discussionSeconds`) | Secret Word: **90s** · Undercover: **90s** · Space Sabotage: **120s** (Setup `SegmentedControl` presets: **45s, 60s, 90s (default selected per mode), 120s** — no Off preset or custom input; SS Lights Out halves this during discussion) |
+| Clue / Describe Turn Timer | **Not implemented** in v1 |
+| Voting Mode (`votingMode`) | **`'secret'`** (Secret Ballot). Switchable in Setup and during `discussion` via `DiscussionPanel` |
+| Vote Rule (`voteRule`) & Tie Rule (`tieRule`) | **`'plurality'`** ("Most Votes", Skip `'skip'` competes as a target) + **`'revote'`** ("Revote Once" among tied players, Skip still allowed; second tie → No Elimination). Alternatives: `'majority'` (Strict Majority `> voters/2`), `'none'` (No Elimination on tie). |
+| Confirm Ejects (`confirmEjects`) | Secret Word: **ON** (shows Imposter/Civilian text on `elimination-reveal` and names guesser on `FinalGuessPanel`; OFF hides both — `finalGuesserId` still scored internally) · Undercover: **not in `UndercoverConfig` and hidden in `SetupView`** (eliminated player's word is always revealed; no role label shown) · Space Sabotage: **OFF** (when OFF, `eject-result` says the player was ejected without revealing their role) |
+| Secret Word Wrong Vote Rule (`wrongVoteRule`) | **`'final-guess'`** (hidden imposter gets blind final guess, `finalGuesserId = null`); alternative `'imposter-wins'` (`'imposter-wins'`) |
+| Undercover Last Guess (`lastGuessEnabled`) | **ON** (`true`) |
+| Undercover Parity Threshold | Fixed rule `aliveUndercovers >= aliveCivilians` (`ucCount >= civCount`, checked on `CONTINUE_AFTER_ELIMINATION` after `ucCount === 0` check) — **not configurable** |
+| Space Sabotage `tasksPerTurn` & `totalTaskGoal` | **`tasksPerTurn: 2`** (Setup stepper 1–3). `totalTaskGoal = startingCrewCount × tasksPerTurn × 3` — at default 2 tasks/turn this equals `startingCrewCount × 6` (e.g., 4 crew → 24 units; 3 crew → 18 units; 8 crew with 2 imposters = 6 crew → 36 units) |
+| Space Sabotage Kill & Sabotage Cooldowns | `killCooldownPhases: 0` (kill cap `killUsedThisPhase` still limits to **1 kill per Action Phase shared across all imposters**); `sabotageCooldownPhases: 1`; `reactorSeconds: 60` (not exposed as a Setup slider — config default) |
+| Sound FX / Haptics / Keep Screen Awake / Reduce Motion / Theme / Hold Duration | `soundEnabled: true` · `hapticsEnabled: true` · `keepScreenAwake: true` · `reduceMotion: false` · `theme: 'dark'` · `holdSeconds: 0.7` (Settings offers 0.4 / 0.7 / 1.0) |
+
+---
+
+## 15. Implementation Status & As-Built Changelog
+
+This section is the single consolidated record of how the delivered codebase differs from the initial draft plan. Individual sections above have already been updated inline with these as-built facts.
+
+### 15.1 Running & Building the App (verified commands)
+
+```bash
+# If using a non-interactive shell, ensure local Node 22 is on PATH:
+export PATH="$HOME/.local/bin:$PATH"
+
+npm install                 # already installed in node_modules
+npm run dev                 # Vite dev server on http://localhost:5173/ (+ LAN URL via host: true)
+npm run validate            # scripts/validate-packs.mjs — 8 packs / 480 words + 252 pairs
+npm run typecheck           # tsc --noEmit (strict, noUnusedLocals, noUnusedParameters)
+npm run build               # prebuild validate → tsc --noEmit → vite build (emits dist/ + manifest + sw.js)
+npm start                   # node server/index.mjs → serves dist/ on port 4173 (PORT/HOST env overrides)
+npm test                    # vitest run
+npm run test:coverage       # vitest run --coverage (v8 provider, scoped to src/engine/**)
+```
+
+- `npm start` requires `dist/` to exist (exits with an error message if `dist/index.html` is missing; run `npm run build` first).
+- PWA service worker registration only runs in production builds (`import.meta.env.PROD` dynamic import of `virtual:pwa-register` with `immediate: true`). Dev mode runs without a service worker so HMR is never stale.
+
+### 15.2 Feature Completeness Summary
+
+| Requirement | Status | Where it lives |
+|---|---|---|
+| 3 modes playable on Local Pass & Play | ✅ Implemented | `src/engine/{secretWord,undercover,sabotage}/reducer.ts`, views in `src/views/` |
+| Each Home mode card has description + How to Play modal (rules, examples, scoring) | ✅ Implemented | `ModeCard.tsx`, `RulesModal.tsx`, `src/data/modesContent.ts` |
+| Built-in word packs (8 × 60 = 480 words) + custom pack CRUD | ✅ Implemented | `src/data/packs/`, `usePacksStore.ts`, `PacksManagerView.tsx` |
+| Undercover pairs (252 built-in, ≥200 target met) + custom pairs | ✅ Implemented (edit = delete + recreate for custom pairs; custom pair category fixed `'Custom'`) | `src/data/pairs/`, `PacksManagerView.tsx` |
+| JSON import/export with validation | ✅ Implemented (paste textarea + Blob download + preview/copy; no `<input type="file">` picker) | `importCustomData` (atomic validation) / `exportCustomData` |
+| Timer & voting flow (wall-clock timer, Secret Ballot & Open Vote, Skip, ties/revote) | ✅ Implemented (presets 45/60/90/120s only — no Off preset, no custom s input, no per-player clue soft timer, +30s only in `TimerRing`) | `useWallClockTimer.ts`, `TimerRing.tsx`, `DiscussionPanel.tsx`, `BallotScreen.tsx`, `VoteResultPanel.tsx`, `voting.ts`, `ballot.ts` |
+| Multi-round scoring (scoreboard, starting rotation, podium, round history) | ✅ Implemented (`ScoreboardPanel` & `PodiumView` list current `session.players`; `PodiumView` Play Again goes to Setup to start a fresh session) | `scoring.ts`, `useSessionStore.ts`, `ScoreboardPanel.tsx`, `ResultsView.tsx`, `PodiumView.tsx` |
+| Multiple imposters & hints (1–3 SW with bounded max, 1–2 UC/SS bounded max, hint levels, know-each-other toggle) | ✅ Implemented (UC never shows partner names; SS always blocks targeting imposters) | `roster.ts`, `SetupView.tsx`, reducers |
+| Privacy safeguards (neutral pass screens, hold-to-reveal, blur/visibility relock, neutral reload) | ✅ Implemented (no confirm dialog on in-game Home — session autosaves instead; confirm only on Discard) | `HoldButton.tsx`, `HoldToRevealCard.tsx`, `usePrivacyGuard.ts`, `App.tsx` |
+| Offline PWA (local fonts, Web Audio synth sounds, manifest, icons, service worker) | ✅ Implemented (`framer-motion` unused — CSS transitions used; icons are PNG+SVG) | `vite.config.ts`, `scripts/generate-icons.mjs`, `src/utils/sound.ts` |
+| Zero-dep Node static server for LAN / `npm start` | ✅ Implemented | `server/index.mjs` |
+| Unit & React Testing Library tests | 🔵 In progress (setup + 4 unit files written; remaining reducer/scoring/store/RTL suites being added and run) | `src/test/` |
+| Playwright E2E | ❌ Intentionally not used (not installed; RTL integration tests cover flows) | — |
+| `README.md` | ⏳ Pending (to be written) | root |
+
+### 15.3 Consolidated Implementation Differences from Initial Draft
+
+1. **Stack & Navigation**
+   - React **18.3.1** (not 19), TypeScript **5.7**, Vite **6**, Tailwind **4**, Zustand **5** (`version: 1` persist stores).
+   - **No `react-router-dom`:** `App.tsx` holds `Screen` (`{ name: 'home' } | { name: 'setup'; mode } | { name: 'play' } | { name: 'podium' } | { name: 'packs' } | { name: 'settings' }`) in `useState`. On active game `round.phase === 'round-over'`, `App.tsx` renders `ResultsView` directly. Browser Back never walks through private screens; reload always boots to Home.
+   - **No `?seed=` URL query param parsing:** deterministic `seed` is a prop/param on `SetupView` / `startSession` / `create*Round` / `nextRound`. When `seed` is provided, `roundSeed` = `` `${seed}:round:${roundNumber}` ``; `ResultsView` calls `nextRound(packs, pairs, roster)` without passing a seed, so UI-driven subsequent rounds fall back to `crypto` randomness unless `nextRound` is called programmatically with a seed.
+
+2. **Data Model, Phases & Persistence**
+   - Interfaces: `RosterPlayer`, `SessionPlayer`, `SecretWordRoundState` / `UndercoverRoundState` / `SabotageRoundState`, configs nested under `round.config`, nullable (`string | null`) fields for `lastEliminatedId` / `finalGuesserId` / `outcome` / etc. `RoundOutcome.winner` is `'civilians' | 'imposters' | 'undercover' | 'crewmates'` (`'undercover'` singular).
+   - Phase strings are **kebab-case** (`'vote-result'`, `'elimination-reveal'`, `'final-guess'`, `'round-over'`, `'action-shield'`, `'action-turn'`, `'eject-result'`, `'last-guess'`); no `'revote'` phase (revote re-enters `'voting'` with `isRevote: true` and `revoteCandidateIds`). `RESOLVE_VOTE_RESULT` handles revote/skip/none/eliminate transitions.
+   - `Vote` lives in `src/engine/voting.ts` with `targetId: string` (`'skip'` is a plain string). `VoteResolution` = `{ type: 'eliminate'; targetId } | { type: 'skip' } | { type: 'revote'; candidateIds } | { type: 'none'; reason }`.
+   - Scores are `Record<string, number>` (`session.scores`, `session.lastRoundPoints`), plus `scoredRoundIds` for idempotency and `history: RoundHistoryItem[]`.
+   - Exactly **three** `localStorage` keys, all `version: 1`: `imposter.settings.v1`, `imposter.packs.v1` (not `imposter.customPacks.v1`), `imposter.session.v1` (includes `savedRoster`, so no `imposter.roster.v1`).
+
+3. **Mode Rules & Scoring As-Built**
+   - **Secret Word:**
+     - Parity `impCount > 0 && impCount >= civCount` checked **before** all-caught/wrong-vote logic on `CONTINUE_AFTER_ELIMINATION` → `imposters-majority`.
+     - All imposters caught (`impCount === 0`) → `final-guess` with `finalGuesserId = lastEliminatedId` (last caught imposter).
+     - Civilian eliminated while `impCount === 1`: `wrongVoteRule === 'imposter-wins'` → immediate `wrong-vote-imposter-wins`; `'final-guess'` → `final-guess` with `finalGuesserId = null` (blind guess — guesser identity never revealed). Civilian eliminated while `impCount >= 2` (and outnumbered check passed) → next clue round.
+     - `confirmEjects` (default ON) hides role confirmation on `elimination-reveal` and passes `guesserName: null` to `FinalGuessPanel` when OFF. Skip/no-elimination votes go straight to next clue round (`startNextClueRound`), not `elimination-reveal`.
+     - Scoring: Civilians win → all civilians (+2, +1 if in `lastVotes` for an imposter, regardless of `votingMode`); Imposters win → +3 each, or +4 for `finalGuesserId` on `final-guess-correct` when `finalGuesserId` is non-null (+3 for other imposters). Edge case: a blind wrong-vote final guess (`finalGuesserId === null`) that is correct scores +3 to imposters rather than +4 for the guesser.
+   - **Undercover:**
+     - Reveal shows `assignedWord` only. `elimination-reveal` always shows `eliminated?.assignedWord`; `confirmEjects` not applicable (Setup toggle hidden).
+     - Parity fixed at `ucCount >= civCount` (no numeric threshold config); checked after `ucCount === 0` branch on `CONTINUE_AFTER_ELIMINATION`.
+     - When `ucCount === 0`: `lastGuessEnabled` ON → `last-guess` at `civilianWord` with `finalGuesserId = lastEliminatedId` (`SUBMIT_LAST_GUESS`); OFF → `undercover-caught` immediately.
+     - Scoring: Civilians win → living civilians only (+2, +1 `lastVotes` UC bonus in either voting mode). `undercover-last-guess-correct` → guesser 5, other `undercoverIds` 4. Parity → +4 to all `undercoverIds` (alive or `reasonCode === 'undercover-parity'`). Imposter config `impostersKnowEachOther` is not part of `UndercoverConfig`.
+   - **Space Sabotage:**
+     - `DEFAULT_SABOTAGE_CONFIG`: `killCooldownPhases: 0`, `sabotageCooldownPhases: 1`, `reactorSeconds: 60`, `tasksPerTurn: 2`, `confirmEjects: false`, `discussionSeconds: 120`, `impostersKnowEachOther: true`.
+     - `totalTaskGoal = startingCrewCount * tasksPerTurn * 3`; `SabotageCrisis = { type, endsAt? }` (single active crisis; `FIX_SABOTAGE` clears it entirely and consumes the crewmate's whole turn). Lights Out halves discussion time and clears on `RESOLVE_VOTE_RESULT`; Comms Scramble scrambles task % display and clears on `RESOLVE_VOTE_RESULT`.
+     - Reactor `endsAt` is wall-clock ms and `CHECK_TIMERS { nowMs }` is evaluated **before the action `switch`** in every phase except `'reveal'` and `'round-over'` (dispatched on an interval by `SabotagePlayView`) — persists through Skip votes and meetings.
+     - `CALL_EMERGENCY_MEETING` is **living crewmate-only** (imposters cannot call it), once per player per round (`emergencyUsed`), goes directly to `'report'`.
+     - Eliminate targets always exclude `role === 'imposter'` regardless of `impostersKnowEachOther`; max 1 kill/phase shared via `killUsedThisPhase`; parity checked immediately on kill.
+     - Mini-games auto-complete after **45s** via normal `onComplete` (full completion — no half-credit button). `END_TURN_EARLY` exists in reducer.
+     - Scoring: Crew win → every crewmate (including Ghosts) +2, +1 if personal `tasksCompleted >= 2`; Imposter win → +3 to every `imposterIds` (including ejected imposters), +1 if final task ratio `< 0.5`.
+
+4. **Voting, Ballot & Word Match Rules**
+   - `'skip'` competes as a target under `'plurality'`; `'majority'` requires strict `> eligibleVoterIds.length / 2` (else `{ type: 'none', reason: 'no-majority' }`).
+   - Revote `candidateIds` excludes `'skip'` but `isTargetAllowed` still permits voting `'skip'` during a revote. Revote happens at most once (`!isRevote`); subsequent tie or `tieRule: 'none'` yields `{ type: 'none', reason: 'tie' }`.
+   - Self-votes rejected (`voterId !== targetId`). Bulk `SUBMIT_VOTES` (`applySubmitVotes`) requires the exact set of remaining voters (`votingVoterIds.slice(currentVoterIndex)` — all present, no extras/duplicates, valid non-self targets, revote candidate restriction enforced); secret `CAST_VOTE` enforces single expected voter at `currentVoterIndex`.
+   - `BallotScreen` secret ballot confirm uses `HoldButton` (`holdMs = 400`) and never displays prior votes; tallies appear only on `VoteResultPanel` after phase `'vote-result'` (aggregate counts only — no per-voter "who voted for whom" breakdown).
+   - `evaluateGuess` thresholds: `'exact'` on normalized equality; `'close'` on `s`/`es` plural-only difference or Levenshtein `≤ 1` (target length ≤ 8) / `≤ 2` (target length > 8); else `'wrong'`. Final-guess actions: `SUBMIT_FINAL_GUESS` (SW) and `SUBMIT_LAST_GUESS` (UC), each accepting `{ guess, isCorrect? }`.
+
+5. **Packs, Settings & UI Structure**
+   - Used-word tracking is in `useSessionStore` (`usedWordKeys` formatted `` `${packId}::${normalizeWord(word)}` ``, `usedPairIds`), auto-recycles with `recycled: true` return field — no toast, no "Reset used words" button in Packs UI (starting a new session resets used lists).
+   - Custom packs/pairs CRUD in `PacksManagerView` with modals; `addCustomPair` defaults `difficulty = 'medium'`, category `'Custom'`. Import accepts `{ version: 1, packs: [{ name, words }], pairs: [{ civilianWord, undercoverWord, difficulty }] }` or a bare array of packs, validated atomically.
+   - Settings only include `soundEnabled`, `hapticsEnabled`, `keepScreenAwake`, `reduceMotion`, `theme`, `holdSeconds` — no default timer/scoring-weight editors, no sound volume slider. Data buttons (`Clear Saved Game Session`, `Delete All Custom Packs & Pairs`) execute immediately on click with a status notice (Home **Discard** uses `window.confirm`).
+   - Flat `src/components/` with `ui.tsx` primitives (no `ui/` subfolder, no `Sheet` component — `Modal` used everywhere, no `PassShield.tsx` file — pass shields are branches of `HoldToRevealCard`/`BallotScreen`/`SabotagePlayView`, no `VoteView.tsx` or `FinalGuessView.tsx` — `BallotScreen`/`VoteResultPanel`/`FinalGuessPanel` embedded in `*PlayView.tsx`). `sabotage` logic all in `reducer.ts` (no `tasks.ts`). `minigames/` is a top-level folder under `src/`, matching plan.
+   - CSS transitions instead of `framer-motion` (installed but unimported); `canvas-confetti` wrapped in `src/utils/confetti.ts` with `reduceMotion` suppression.
+   - Testing: Vitest + React Testing Library + jest-dom + user-event + jsdom + `@vitest/coverage-v8`; Playwright excluded; tests live under `src/test/{unit,integration}/` matched by `src/**/*.{test,spec}.{ts,tsx}`.
+
+### 15.4 Remaining Work Checklist
+- [ ] Run existing unit tests (`src/test/unit/{rng,wordMatch,voting,roster}.test.ts`) and fix any failures.
+- [ ] Add remaining unit tests: `scoring.test.ts`, `ballot.test.ts`, `secretWord.test.ts`, `undercover.test.ts`, `sabotage.test.ts`, `packsPairs.test.ts`, and store tests (`usePacksStore`, `useSessionStore`, `useSettingsStore`).
+- [ ] Add React Testing Library integration tests (`src/test/integration/`): Home & Rules modals, full Secret Word / Undercover / Space Sabotage flows, Packs CRUD & import/export validation, `HoldToRevealCard` & privacy guard, `BallotScreen` vote secrecy & revote UI, `useWallClockTimer` fake-timer accuracy, session persistence + neutral reload/Resume flow.
+- [ ] Achieve and verify strong engine coverage (`npm run test:coverage`, target ≥90% lines on `src/engine/**`).
+- [ ] Write root `README.md` (setup, Node PATH note, dev/start/build/test scripts, port 4173 static server, PWA/offline behavior, architecture overview) and update the `README.md` status notes in §7.2, §11 Phase 6, §15.2 above.
+- [ ] Final verification pass: `npm run validate && npm run typecheck && npm test && npm run build` all green; verify `npm start` serves `dist/` with HTTP 200.
+- [ ] Manual device QA (outside automated environment): real iOS/Android browser touch hold-to-reveal, airplane-mode offline reload of installed PWA, screen lock/app-switch relock, Wake Lock, audio unlock on first tap.

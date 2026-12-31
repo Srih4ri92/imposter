@@ -1,0 +1,96 @@
+@import 'tailwindcss';
+
+:root,
+html[data-theme='dark'] {
+  --bg: #0b0e1a;
+  --surface: #151a2e;
+  --elevated: #1f2640;
+  --border: #2a3352;
+  --text: #f8fafc;
+  --muted: #94a3b8;
+  color-scheme: dark;
+}
+
+html[data-theme='light'] {
+  --bg: #f3f5fb;
+  --surface: #ffffff;
+  --elevated: #eef1fa;
+  --border: #d9e0f2;
+  --text: #0f172a;
+  --muted: #475569;
+  color-scheme: light;
+}
+
+html,
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  min-height: 100dvh;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+.font-display {
+  font-family: 'Fredoka', 'Space Grotesk', system-ui, sans-serif;
+}
+
+.font-grotesk {
+  font-family: 'Space Grotesk', system-ui, sans-serif;
+}
+
+.app-shell {
+  min-height: 100dvh;
+  background:
+    radial-gradient(circle at 15% 0%, rgba(168, 85, 247, 0.14), transparent 40%),
+    radial-gradient(circle at 90% 10%, rgba(34, 211, 238, 0.12), transparent 35%),
+    var(--bg);
+  color: var(--text);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.surface {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.surface-elevated {
+  background-color: var(--elevated);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.text-main {
+  color: var(--text);
+}
+
+.text-dim {
+  color: var(--muted);
+}
+
+.border-theme {
+  border-color: var(--border);
+}
+
+.bg-elevated {
+  background-color: var(--elevated);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

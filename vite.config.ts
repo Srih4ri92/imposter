@@ -9,7 +9,19 @@ export default defineConfig(({ mode }) => ({
     react(),
     tailwindcss(),
     ...(mode === 'test'
-      ? []
+      ? [
+          {
+            name: 'test-pwa-register-stub',
+            resolveId(id: string) {
+              if (id === 'virtual:pwa-register') return '\0virtual:pwa-register';
+              return null;
+            },
+            load(id: string) {
+              if (id === '\0virtual:pwa-register') return 'export function registerSW() {}';
+              return null;
+            },
+          },
+        ]
       : [
           VitePWA({
             registerType: 'autoUpdate',

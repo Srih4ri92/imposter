@@ -107,3 +107,12 @@ export function applySubmitVotes(
   });
   return { ok: true, votes, resolution };
 }
+
+/**
+ * Returns all completed ballots for the current voting round (first ballot plus any revote),
+ * falling back to `votes` for sessions persisted before `ballotHistory` existed.
+ */
+export function collectBallots(state: { votes: Vote[]; ballotHistory?: Vote[][] }): Vote[][] {
+  if (state.ballotHistory && state.ballotHistory.length > 0) return state.ballotHistory;
+  return state.votes.length > 0 ? [state.votes] : [];
+}

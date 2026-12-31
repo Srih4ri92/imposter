@@ -6,6 +6,7 @@ export type PlayerRole = 'civilian' | 'imposter' | 'undercover' | 'crewmate';
 
 export type HintLevel = 'none' | 'category' | 'category-first-letter';
 export type VotingMode = 'secret' | 'open';
+export type VoteRevealMode = 'hidden' | 'tap' | 'auto';
 export type TieRule = 'revote' | 'none';
 export type VoteRule = 'plurality' | 'majority';
 export type WrongVoteRule = 'final-guess' | 'imposter-wins';
@@ -43,6 +44,7 @@ export interface SecretWordConfig {
   tieRule: TieRule;
   confirmEjects: boolean;
   votingMode: VotingMode;
+  voteReveal: VoteRevealMode;
 }
 
 export type SecretWordPhase =
@@ -72,6 +74,7 @@ export interface SecretWordRoundState {
   currentSpeakerIndex: number;
   clueRoundNumber: number;
   votes: import('./voting').Vote[];
+  ballotHistory?: import('./voting').Vote[][];
   lastVotes: import('./voting').Vote[];
   votingVoterIds: string[];
   currentVoterIndex: number;
@@ -92,6 +95,7 @@ export interface UndercoverConfig {
   voteRule: VoteRule;
   tieRule: TieRule;
   votingMode: VotingMode;
+  voteReveal: VoteRevealMode;
 }
 
 export type UndercoverPhase =
@@ -121,6 +125,7 @@ export interface UndercoverRoundState {
   currentSpeakerIndex: number;
   describeRoundNumber: number;
   votes: import('./voting').Vote[];
+  ballotHistory?: import('./voting').Vote[][];
   lastVotes: import('./voting').Vote[];
   votingVoterIds: string[];
   currentVoterIndex: number;
@@ -152,6 +157,7 @@ export interface SabotageConfig {
   sabotageCooldownPhases: number;
   reactorSeconds: number;
   votingMode: VotingMode;
+  voteReveal: VoteRevealMode;
 }
 
 export type SabotagePhase =
@@ -186,6 +192,7 @@ export interface SabotageRoundState {
   lastSabotageRound: number;
   activeSabotage: SabotageCrisis | null;
   votes: import('./voting').Vote[];
+  ballotHistory?: import('./voting').Vote[][];
   votingVoterIds: string[];
   currentVoterIndex: number;
   revoteCandidateIds: string[] | null;

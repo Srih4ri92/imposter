@@ -8,6 +8,7 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { fireCelebration } from '../utils/confetti';
 import { ScoreboardPanel } from '../components/ScoreboardPanel';
 import { PlayerRosterEditor } from '../components/PlayerRosterEditor';
+import { VoteBreakdown } from '../components/VoteBreakdown';
 import { Badge, Button, Card, Modal } from '../components/ui';
 import { minPlayersForMode, maxPlayersForMode } from '../engine/roster';
 
@@ -192,6 +193,13 @@ export function ResultsView({
                   <span>Round {h.roundNumber} · {h.winnerLabel}</span>
                 </div>
                 <p className="text-dim mt-0.5">{h.summary}</p>
+                <VoteBreakdown
+                  ballots={h.ballots ?? []}
+                  players={h.players ?? session.players}
+                  accent={content.accent}
+                  mode={round.config.voteReveal}
+                  compact
+                />
               </li>
             ))}
           </ul>

@@ -22,6 +22,8 @@ import { formatTimer } from '../components/TimerRing';
 import { DiscussionPanel } from '../components/DiscussionPanel';
 import { BallotScreen } from '../components/BallotScreen';
 import { VoteResultPanel } from '../components/VoteResultPanel';
+import { VoteBreakdown } from '../components/VoteBreakdown';
+import { collectBallots } from '../engine/ballot';
 import { MiniGameHost } from '../minigames/MiniGameHost';
 
 function ReactorBanner({ endsAt }: { endsAt: number }) {
@@ -438,6 +440,8 @@ export function SabotagePlayView({ round }: { round: SabotageRoundState }) {
           players={round.players}
           resolution={round.lastVoteResolution}
           votes={round.votes}
+          ballots={collectBallots(round)}
+          voteReveal={round.config.voteReveal}
           accent={accent}
           onContinue={() => dispatch({ type: 'RESOLVE_VOTE_RESULT' })}
           continueLabel={
@@ -471,6 +475,12 @@ export function SabotagePlayView({ round }: { round: SabotageRoundState }) {
             Continue <ArrowRight size={20} />
           </Button>
         </Card>
+        <VoteBreakdown
+          ballots={collectBallots(round)}
+          players={round.players}
+          accent={accent}
+          mode={round.config.voteReveal}
+        />
       </div>
     );
   }

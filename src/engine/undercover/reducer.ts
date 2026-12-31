@@ -19,6 +19,7 @@ export const DEFAULT_UNDERCOVER_CONFIG: UndercoverConfig = {
   voteRule: 'plurality',
   tieRule: 'revote',
   votingMode: 'secret',
+  voteReveal: 'tap',
 };
 
 export interface CreateUndercoverInput {
@@ -79,6 +80,7 @@ export function createUndercoverRound(input: CreateUndercoverInput): UndercoverR
     currentSpeakerIndex: 0,
     describeRoundNumber: 1,
     votes: [],
+    ballotHistory: [],
     lastVotes: [],
     votingVoterIds: [],
     currentVoterIndex: 0,
@@ -124,6 +126,7 @@ function startNextDescribeRound(s: UndercoverRoundState, cursor = s.describeRoun
     currentSpeakerIndex: 0,
     describeRoundNumber: s.describeRoundNumber + 1,
     votes: [],
+    ballotHistory: [],
     revoteCandidateIds: null,
     isRevote: false,
     lastVoteResolution: null,
@@ -140,6 +143,7 @@ function startVotingRound(
     ...s,
     phase: 'voting',
     votes: [],
+    ballotHistory: isRevote ? (s.ballotHistory ?? []) : [],
     votingVoterIds: [...aliveIds],
     currentVoterIndex: 0,
     isRevote,
@@ -193,6 +197,7 @@ export function undercoverReducer(
         return {
           ...state,
           votes: res.votes,
+          ballotHistory: [...(state.ballotHistory ?? []), res.votes],
           lastVotes: res.votes,
           currentVoterIndex: res.currentVoterIndex,
           lastVoteResolution: res.resolution,
@@ -212,6 +217,7 @@ export function undercoverReducer(
       return {
         ...state,
         votes: res.votes,
+        ballotHistory: [...(state.ballotHistory ?? []), res.votes],
         lastVotes: res.votes,
         currentVoterIndex: state.votingVoterIds.length,
         lastVoteResolution: res.resolution,

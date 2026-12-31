@@ -1,7 +1,8 @@
 import { ArrowRight } from 'lucide-react';
-import type { SessionPlayer } from '../engine/types';
+import type { SessionPlayer, VoteRevealMode } from '../engine/types';
 import { tallyVotes, type Vote, type VoteResolution } from '../engine/voting';
 import { Button, Card } from './ui';
+import { VoteBreakdown } from './VoteBreakdown';
 
 interface VoteResultPanelProps {
   players: SessionPlayer[];
@@ -10,6 +11,8 @@ interface VoteResultPanelProps {
   accent: string;
   onContinue: () => void;
   continueLabel?: string;
+  voteReveal?: VoteRevealMode;
+  ballots?: Vote[][];
 }
 
 export function VoteResultPanel({
@@ -19,6 +22,8 @@ export function VoteResultPanel({
   accent,
   onContinue,
   continueLabel = 'Continue',
+  voteReveal = 'tap',
+  ballots,
 }: VoteResultPanelProps) {
   const counts = tallyVotes(votes);
   const playerMap = new Map(players.map((p) => [p.id, p]));
@@ -75,6 +80,13 @@ export function VoteResultPanel({
           );
         })}
       </div>
+
+      <VoteBreakdown
+        ballots={ballots && ballots.length > 0 ? ballots : [votes]}
+        players={players}
+        accent={accent}
+        mode={voteReveal}
+      />
 
       <Button fullWidth size="lg" accent={accent} onClick={onContinue}>
         {continueLabel} <ArrowRight size={20} />

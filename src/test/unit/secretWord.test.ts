@@ -150,6 +150,7 @@ describe('secretWord: config & createSecretWordRound', () => {
       tieRule: 'revote',
       confirmEjects: true,
       votingMode: 'secret',
+      voteReveal: 'tap',
     });
   });
 

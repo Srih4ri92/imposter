@@ -1,7 +1,9 @@
 import { ArrowRight } from 'lucide-react';
 import { MODES_CONTENT } from '../data/modesContent';
 import type { UndercoverRoundState } from '../engine/types';
+import { collectBallots } from '../engine/ballot';
 import { useSessionStore } from '../store/useSessionStore';
+import { VoteBreakdown } from '../components/VoteBreakdown';
 import { RevealView } from './RevealView';
 import { TurnOrderTracker } from '../components/TurnOrderTracker';
 import { DiscussionPanel } from '../components/DiscussionPanel';
@@ -69,6 +71,8 @@ export function UndercoverPlayView({ round }: { round: UndercoverRoundState }) {
         players={round.players}
         resolution={round.lastVoteResolution}
         votes={round.votes}
+        ballots={collectBallots(round)}
+        voteReveal={round.config.voteReveal}
         accent={accent}
         onContinue={() => dispatch({ type: 'RESOLVE_VOTE_RESULT' })}
         continueLabel={
@@ -85,6 +89,7 @@ export function UndercoverPlayView({ round }: { round: UndercoverRoundState }) {
   if (round.phase === 'elimination-reveal') {
     const eliminated = round.players.find((p) => p.id === round.lastEliminatedId);
     return (
+      <div className="space-y-4">
       <Card accent={accent} className="text-center space-y-5 py-8" data-testid="elimination-reveal">
         <div className="text-6xl">{eliminated?.avatar ?? '🎭'}</div>
         <h2 className="font-display text-3xl font-bold text-main">{eliminated?.name} is voted out</h2>
@@ -101,6 +106,13 @@ export function UndercoverPlayView({ round }: { round: UndercoverRoundState }) {
           Continue <ArrowRight size={20} />
         </Button>
       </Card>
+      <VoteBreakdown
+        ballots={collectBallots(round)}
+        players={round.players}
+        accent={accent}
+        mode={round.config.voteReveal}
+      />
+      </div>
     );
   }
 

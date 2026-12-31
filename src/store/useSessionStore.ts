@@ -16,6 +16,8 @@ import {
   type SabotageAction,
 } from '../engine/sabotage/reducer';
 import { computeRoundScores } from '../engine/scoring';
+import { collectBallots } from '../engine/ballot';
+import type { Vote } from '../engine/voting';
 import { createRosterPlayer, maxPlayersForMode, minPlayersForMode } from '../engine/roster';
 import { pickNextPair, pickNextWord } from '../data/pairs';
 import type {
@@ -38,6 +40,10 @@ export interface RoundHistoryItem {
   summary: string;
   winnerLabel: string;
   pointsAwarded: Record<string, number>;
+  /** Completed ballots for that round's final vote (includes initial ballot if a revote happened). */
+  ballots?: Vote[][];
+  /** Snapshot of player names/avatars so vote breakdowns still resolve removed players. */
+  players?: { id: string; name: string; avatar: string }[];
 }
 
 export interface SessionData {
@@ -213,6 +219,7 @@ function applyRoundAction(session: SessionData, action: AnyRoundAction): Session
       scores[pid] = (scores[pid] || 0) + pts;
     }
     const meta = getSummaryForRound(nextRound);
+    const roundBallots = collectBallots(nextRound);
     const historyItem: RoundHistoryItem = {
       roundId: nextRound.roundId,
       roundNumber: session.completedRounds + 1,
@@ -220,6 +227,12 @@ function applyRoundAction(session: SessionData, action: AnyRoundAction): Session
       summary: meta.summary,
       winnerLabel: meta.winnerLabel,
       pointsAwarded,
+      ...(roundBallots.length > 0
+        ? {
+            ballots: roundBallots,
+            players: nextRound.players.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar })),
+          }
+        : {}),
     };
     next = {
       ...next,

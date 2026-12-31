@@ -266,6 +266,7 @@ describe('Sabotage defaults and round creation', () => {
       sabotageCooldownPhases: 1,
       reactorSeconds: 60,
       votingMode: 'secret',
+      voteReveal: 'tap',
     });
   });
 

@@ -152,6 +152,7 @@ describe('undercover: config & createUndercoverRound', () => {
       voteRule: 'plurality',
       tieRule: 'revote',
       votingMode: 'secret',
+      voteReveal: 'tap',
     });
   });
 

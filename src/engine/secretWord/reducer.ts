@@ -21,6 +21,7 @@ export const DEFAULT_SECRET_WORD_CONFIG: SecretWordConfig = {
   tieRule: 'revote',
   confirmEjects: true,
   votingMode: 'secret',
+  voteReveal: 'tap',
 };
 
 export interface CreateSecretWordInput {
@@ -80,6 +81,7 @@ export function createSecretWordRound(input: CreateSecretWordInput): SecretWordR
     currentSpeakerIndex: 0,
     clueRoundNumber: 1,
     votes: [],
+    ballotHistory: [],
     lastVotes: [],
     votingVoterIds: [],
     currentVoterIndex: 0,
@@ -125,6 +127,7 @@ function startNextClueRound(s: SecretWordRoundState, cursor = s.clueRoundNumber)
     currentSpeakerIndex: 0,
     clueRoundNumber: s.clueRoundNumber + 1,
     votes: [],
+    ballotHistory: [],
     revoteCandidateIds: null,
     isRevote: false,
     lastVoteResolution: null,
@@ -141,6 +144,7 @@ function startVotingRound(
     ...s,
     phase: 'voting',
     votes: [],
+    ballotHistory: isRevote ? (s.ballotHistory ?? []) : [],
     votingVoterIds: [...aliveIds],
     currentVoterIndex: 0,
     isRevote,
@@ -204,6 +208,7 @@ export function secretWordReducer(
         return {
           ...state,
           votes: res.votes,
+          ballotHistory: [...(state.ballotHistory ?? []), res.votes],
           lastVotes: res.votes,
           currentVoterIndex: res.currentVoterIndex,
           lastVoteResolution: res.resolution,
@@ -223,6 +228,7 @@ export function secretWordReducer(
       return {
         ...state,
         votes: res.votes,
+        ballotHistory: [...(state.ballotHistory ?? []), res.votes],
         lastVotes: res.votes,
         currentVoterIndex: state.votingVoterIds.length,
         lastVoteResolution: res.resolution,

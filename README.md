@@ -103,6 +103,7 @@ npx vitest run src/test/unit/secretWord.test.ts
 - **Hold-to-Reveal:** Press and hold continuously (default **0.7s**, adjustable in Settings to 0.4s / 0.7s / 1s). Releasing early cancels. Once unlocked, tap **"Got it — Hide & Pass"** to lock and advance.
 - **Auto-Relock (`usePrivacyGuard`):** Switching apps, locking the phone (`visibilitychange` → `hidden`), or window blur (`blur`) immediately snaps open secrets back to the pass shield without advancing to the next player.
 - **Secret Ballot:** Each voter gets their own pass shield and private ballot; prior votes are never shown to subsequent voters, and tallies appear only after voting ends on `VoteResultPanel`. Final-guess screens never label a hidden Imposter when identity must stay secret.
+- **Vote Breakdown (Who Voted for Whom):** After voting ends (never during `voting`), players can inspect who voted for each target (`VoteBreakdown` on `VoteResultPanel`, elimination/ejection reveal screens, and Round History on `ResultsView`). Setup → **Who Voted for Whom** (`voteReveal`) offers **Keep Secret** (`'hidden'`), **Tap to Reveal** (`'tap'`, default — collapsed behind a reveal button), or **Auto-Show** (`'auto'`). If a revote happens, both the initial ballot and the revote ballot are available (`ballotHistory`). It only reveals names and vote targets, never hidden roles.
 - **Refresh Safety:** Reloading the browser always lands on the neutral **Home** screen with a **Resume Game** card — never directly on someone's revealed role.
 
 ### Local Browser Storage Only

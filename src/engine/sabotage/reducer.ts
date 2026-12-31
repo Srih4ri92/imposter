@@ -23,6 +23,7 @@ export const DEFAULT_SABOTAGE_CONFIG: SabotageConfig = {
   sabotageCooldownPhases: 1,
   reactorSeconds: 60,
   votingMode: 'secret',
+  voteReveal: 'tap',
 };
 
 export interface CreateSabotageInput {
@@ -82,6 +83,7 @@ export function createSabotageRound(input: CreateSabotageInput): SabotageRoundSt
     lastSabotageRound: -999,
     activeSabotage: null,
     votes: [],
+    ballotHistory: [],
     votingVoterIds: [],
     currentVoterIndex: 0,
     revoteCandidateIds: null,
@@ -146,6 +148,7 @@ function startNewActionPhase(s: SabotageRoundState): SabotageRoundState {
     isFakeTask: false,
     killUsedThisPhase: false,
     votes: [],
+    ballotHistory: [],
     votingVoterIds: [],
     currentVoterIndex: 0,
     revoteCandidateIds: null,
@@ -192,6 +195,7 @@ function startVoting(s: SabotageRoundState, isRevote: boolean, revoteCandidateId
     ...s,
     phase: 'voting' as const,
     votes: [],
+    ballotHistory: isRevote ? (s.ballotHistory ?? []) : [],
     votingVoterIds: aliveIds,
     currentVoterIndex: 0,
     isRevote,
@@ -388,6 +392,7 @@ export function sabotageReducer(state: SabotageRoundState, action: SabotageActio
         return {
           ...state,
           votes: res.votes,
+          ballotHistory: [...(state.ballotHistory ?? []), res.votes],
           currentVoterIndex: res.currentVoterIndex,
           lastVoteResolution: res.resolution,
           phase: 'vote-result',
@@ -407,6 +412,7 @@ export function sabotageReducer(state: SabotageRoundState, action: SabotageActio
       return {
         ...state,
         votes: res.votes,
+        ballotHistory: [...(state.ballotHistory ?? []), res.votes],
         currentVoterIndex: state.votingVoterIds.length,
         lastVoteResolution: res.resolution,
         phase: 'vote-result',

@@ -7,6 +7,7 @@ import type {
   HintLevel,
   RosterPlayer,
   TieRule,
+  VoteRevealMode,
   VoteRule,
   VotingMode,
   WrongVoteRule,
@@ -49,6 +50,7 @@ export function SetupView({
   const [impostersKnowEachOther, setImpostersKnowEachOther] = useState(mode === 'space-sabotage');
   const [wrongVoteRule, setWrongVoteRule] = useState<WrongVoteRule>('final-guess');
   const [votingMode, setVotingMode] = useState<VotingMode>('secret');
+  const [voteReveal, setVoteReveal] = useState<VoteRevealMode>('tap');
   const [discussionSeconds, setDiscussionSeconds] = useState(mode === 'space-sabotage' ? 120 : 90);
   const [voteRule, setVoteRule] = useState<VoteRule>('plurality');
   const [tieRule, setTieRule] = useState<TieRule>('revote');
@@ -102,6 +104,7 @@ export function SetupView({
         tieRule,
         confirmEjects,
         votingMode,
+        voteReveal,
       },
       undercoverConfig: {
         undercoverCount: effectiveImposterCount,
@@ -111,6 +114,7 @@ export function SetupView({
         voteRule,
         tieRule,
         votingMode,
+        voteReveal,
       },
       sabotageConfig: {
         imposterCount: effectiveImposterCount,
@@ -121,6 +125,7 @@ export function SetupView({
         voteRule,
         tieRule,
         votingMode,
+        voteReveal,
       },
     });
 
@@ -373,6 +378,22 @@ export function SetupView({
               { value: 'open', label: 'Open Group Vote' },
             ]}
           />
+        </div>
+        <div>
+          <p className="text-sm font-semibold text-main mb-1.5">Who Voted for Whom</p>
+          <SegmentedControl<VoteRevealMode>
+            ariaLabel="Vote Reveal"
+            value={voteReveal}
+            onChange={setVoteReveal}
+            options={[
+              { value: 'hidden', label: 'Keep Secret' },
+              { value: 'tap', label: 'Tap to Reveal' },
+              { value: 'auto', label: 'Auto-Show' },
+            ]}
+          />
+          <p className="text-xs text-dim mt-1.5">
+            Controls whether each voter&apos;s choice can be seen after voting ends. Never shown while ballots are still being cast.
+          </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
           <div>
